@@ -1,13 +1,14 @@
 import { findUser, finishGoogle, getSession, logout, startGoogle, startMock } from './auth'
 import { type Config, type Env, readConfig } from './config'
 import { HttpError, json } from './http'
+import { rateLimit } from './limits'
 import { deleteSave, getSave, listSaves, parseGameId, postStats, putSave } from './saves'
 
 async function route(request: Request, config: Config): Promise<Response> {
   const url = new URL(request.url)
   switch (`${request.method} ${url.pathname}`) {
     case 'GET /auth/google/start':
-      return startGoogle(url, config)
+      return startGoogle(url, config, request.headers.get('CF-Connecting-IP') ?? 'unknown')
     case 'GET /auth/google/callback':
       return finishGoogle(request, url, config)
     case 'GET /auth/mock/start':
@@ -21,24 +22,23 @@ async function route(request: Request, config: Config): Promise<Response> {
   const [, kind, rawId] = url.pathname.match(/^\/api\/(saves|stats)(?:\/([^/]+))?$/) ?? []
   if (!kind) throw new HttpError(404, { error: 'not_found' })
   const user = await findUser(request, config)
-  if (!user) throw new HttpError(401, { error: 'signed_out' })
+  const expectedUser = request.headers.get('X-Kslop-User')
+  if (!user || (expectedUser !== null && expectedUser !== user.id)) throw new HttpError(401, { error: 'signed_out' })
   const { DB } = config
   if (rawId === undefined) {
     if (kind === 'saves' && request.method === 'GET') return listSaves(DB, user.id)
     throw new HttpError(404, { error: 'not_found' })
   }
   const gameId = parseGameId(rawId)
-  switch (`${request.method} ${kind}`) {
-    case 'GET saves':
-      return getSave(DB, user.id, gameId)
-    case 'PUT saves':
-      return putSave(request, DB, user.id, gameId)
-    case 'DELETE saves':
-      return deleteSave(DB, user.id, gameId)
-    case 'POST stats':
-      return postStats(request, DB, user.id, gameId)
+  if (kind === 'saves' && request.method === 'GET') return getSave(DB, user.id, gameId)
+  const writes: Record<string, () => Promise<Response>> = {
+    'PUT saves': () => putSave(request, DB, user.id, gameId),
+    'DELETE saves': () => deleteSave(DB, user.id, gameId),
+    'POST stats': () => postStats(request, DB, user.id, gameId),
   }
-  throw new HttpError(405, { error: 'method_not_allowed' })
+  const write = writes[`${request.method} ${kind}`]
+  if (!write) throw new HttpError(405, { error: 'method_not_allowed' })
+  return (await rateLimit(DB, 'writes', user.id)) ?? write()
 }
 
 /** Page loads carry no Origin. A script's does, and has to be ours, and so does every request that changes something. */
@@ -69,9 +69,10 @@ async function respond(request: Request, env: Env): Promise<Response> {
   if (origin) {
     headers.set('Access-Control-Allow-Origin', origin)
     headers.set('Access-Control-Allow-Credentials', 'true')
+    if (response.status === 429) headers.set('Access-Control-Expose-Headers', 'Retry-After')
     if (request.method === 'OPTIONS') {
       headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE')
-      headers.set('Access-Control-Allow-Headers', 'Content-Type, If-Match')
+      headers.set('Access-Control-Allow-Headers', 'Content-Type, If-Match, X-Kslop-User')
       headers.set('Access-Control-Max-Age', '7200')
     }
   }

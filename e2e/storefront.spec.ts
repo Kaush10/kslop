@@ -151,7 +151,7 @@ test('a save can be read, exported and deleted, with the consequences spelled ou
   await signIn(page, newName())
   await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
   await page.goto(`${STORE}games/cyberworlds/`)
-  await expect(page.getByText('Synced just now')).toBeVisible()
+  await expect(page.getByText('In cloud just now')).toBeVisible()
 
   const exporting = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export save' }).click()

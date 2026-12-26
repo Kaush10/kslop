@@ -2,6 +2,7 @@ import type { Session, User } from 'kslop/contract'
 import type { Config } from './config'
 import { randomToken, sha256, sign, unsign } from './crypto'
 import { HttpError, json, readCookie, redirect } from './http'
+import { rateLimit } from './limits'
 
 const STATE_SECONDS = 10 * 60
 const SESSION_SECONDS = 30 * 24 * 60 * 60
@@ -29,11 +30,13 @@ function failed(to: string, reason: 'cancelled' | 'failed', config: Config): Res
   return redirect(target.href, [cookie(config, 'kslop_state', '', 0)])
 }
 
-export async function startGoogle(url: URL, config: Config): Promise<Response> {
+export async function startGoogle(url: URL, config: Config, ip: string): Promise<Response> {
   const redirectTo = returnTo(url, config)
+  const limited = await rateLimit(config.DB, 'google', await sha256(ip))
+  if (limited) return limited
   const [state, verifier, now] = [randomToken(), randomToken(), Date.now()]
   await config.DB.batch([
-    config.DB.prepare('DELETE FROM oauth_states WHERE expires_at <= ?').bind(now),
+    config.DB.prepare('DELETE FROM oauth_states WHERE rowid IN (SELECT rowid FROM oauth_states WHERE expires_at <= ? LIMIT 16)').bind(now),
     config.DB.prepare('INSERT INTO oauth_states (state, code_verifier, redirect_to, expires_at) VALUES (?, ?, ?, ?)').bind(
       state,
       verifier,
@@ -106,7 +109,7 @@ async function exchange(code: string, verifier: string, config: Config): Promise
     }),
   })
   if (!response.ok) {
-    console.error('Google refused the code', response.status, await response.text())
+    console.error('google_token_exchange_failed', response.status)
     return undefined
   }
   const { id_token } = await response.json<{ id_token?: unknown }>()
@@ -154,7 +157,7 @@ async function signIn(profile: Profile, redirectTo: string, config: Config): Pro
 
   const session = randomToken()
   await config.DB.batch([
-    config.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now),
+    config.DB.prepare('DELETE FROM sessions WHERE rowid IN (SELECT rowid FROM sessions WHERE expires_at <= ? LIMIT 16)').bind(now),
     config.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').bind(
       session,
       user!.id,

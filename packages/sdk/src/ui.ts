@@ -92,7 +92,7 @@ const STATUS: Record<KslopState['status'], [title: string, detail: string]> = {
   syncing: ['Saving to the cloud', 'Your save is on this device too.'],
   synced: ['Saved to the cloud', 'Sign in on another device to carry on from here.'],
   offline: ['Cloud out of reach', 'Your save is safe on this device and goes up when the connection is back.'],
-  conflict: ['Two different saves', 'This device and the cloud have moved apart. Choose which one to keep.'],
+  conflict: ['Choose a save', 'Cloud sync is paused until you choose what to keep.'],
   'too-large': ['Save too big for the cloud', 'It is safe on this device, but only up to 256 KB can go up.'],
   newer: ['Newer save in the cloud', 'It was made by a newer version of this game. Reload the page to get it.'],
 }
@@ -201,7 +201,7 @@ export interface ConflictDialog {
 /** Asks which copy to keep, over the game but without stopping it. It takes focus only when `focus` is called. */
 export function showConflict(client: Client): ConflictDialog {
   const { host, root } = shell()
-  const { cloud, local } = client.conflict()!
+  const { cloud, local, otherAccount, combines } = client.conflict()!
 
   const copy = (title: string, { detail, savedAt, bytes }: SaveCopy, label: string, choice: 'cloud' | 'local') =>
     el(
@@ -210,21 +210,33 @@ export function showConflict(client: Client): ConflictDialog {
       el('h3', { textContent: title }),
       el('b', { textContent: detail ?? size(bytes) }),
       el('small', { textContent: when(savedAt) }),
-      el('button', { className: 'key', type: 'button', textContent: label, onclick: () => void client.resolveConflict(choice) }),
+      combines && choice === 'cloud'
+        ? ''
+        : el('button', { className: 'key', type: 'button', textContent: label, onclick: () => void client.resolveConflict(choice) }),
     )
 
+  const upload = combines && cloud ? 'Combine saves' : otherAccount ? 'Import save' : 'Upload local save'
   const dialog = el(
     'section',
     { className: 'dialog panel' },
     el('h2', { textContent: 'Which save do you want to keep?' }),
-    el('p', { textContent: 'This device and the cloud have moved apart. Neither one changes until you choose.' }),
+    el('p', {
+      textContent: otherAccount
+        ? `This device’s save belongs to another account. Import it into ${client.state.user!.name} or keep it separate.`
+        : 'This device and the cloud have moved apart. Neither one changes until you choose.',
+    }),
     el(
       'div',
       { className: 'copies' },
-      copy('Cloud', cloud, 'Keep cloud save', 'cloud'),
-      copy('This device', local, 'Upload local save', 'local'),
+      cloud ? copy('Cloud', cloud, 'Keep cloud save', 'cloud') : el('div', { className: 'copy', textContent: 'No cloud save yet' }),
+      copy('This device', local, upload, 'local'),
     ),
-    el('button', { className: 'key later', type: 'button', textContent: 'Keep local and decide later', onclick: () => client.keepLocal() }),
+    el('button', {
+      className: 'key later',
+      type: 'button',
+      textContent: otherAccount ? 'Keep separate' : 'Keep local and decide later',
+      onclick: () => client.keepLocal(),
+    }),
   )
   dialog.setAttribute('role', 'dialog')
   dialog.setAttribute('aria-label', 'Which save do you want to keep?')

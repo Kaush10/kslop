@@ -71,6 +71,16 @@ describe('cloud saves', () => {
     expect((await put(player, 'nightline-90', { credits: 6 }, etag)).status).toBe(200)
   })
 
+  it('refuses a save if the session changed since the game checked the account', async () => {
+    const response = await player.send('/api/saves/fuhdev', {
+      method: 'PUT',
+      headers: { 'X-Kslop-User': 'previous-player' },
+      body: { schemaVersion: 1, payload: { level: 4 } },
+    })
+    expect(response.status).toBe(401)
+    expect((await player.send('/api/saves/fuhdev')).status).toBe(204)
+  })
+
   it('keeps players apart', async () => {
     const other = new Browser()
     vi.restoreAllMocks()

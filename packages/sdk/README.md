@@ -46,7 +46,7 @@ kslop.changed()
 - Leave out what belongs to the device, such as picture quality, and what can be rebuilt.
 - `read` has to give the same text for the same progress every time, key order included, because copies are compared as text.
 - `keyStorage(['slot-1', 'slot-2'])` makes one save out of several keys.
-- If `write` only ever adds, as merging best times does, set `combines: true`. Two copies then become one, and the player is never asked to choose.
+- If `write` only ever adds, as merging best times does, set `combines: true`. The SDK combines copies automatically unless the local save belongs to another account.
 
 ### Before the API answers
 
@@ -60,7 +60,8 @@ Mount the badge as the game starts and do not wait for anything. The badge stays
 - When both have changed, a small panel asks which to keep. The game keeps running and nothing is replaced until the player answers.
 - If a cloud save arrives after `loadSave` has finished, the page reloads to pick it up. Pass `onCloudSave` to swap it in without a reload.
 - `loadSave` returns the `schemaVersion` a save was written with, for the game to migrate from. A save written by a newer version of the game is left alone.
-- Signing out leaves the save on the device.
+- Signing out leaves the save on the device. If another player signs in, the SDK asks before importing that save, even into an empty account. **Keep separate** leaves it on the device and pauses uploads.
+- Requests time out after 10 seconds. Signing out requires a successful response.
 - A save over 256 KB stays on the device and the badge says so.
 
 Every option and method is described in `src/client.ts`.

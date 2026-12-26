@@ -114,11 +114,13 @@ describe('a sign-in that does not check out', () => {
 
   it('refuses when the PKCE verifier does not match', async () => {
     const browser = new Browser()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const google = fakeGoogle()
     const consent = await start(browser)
     google.challenge = 'a-different-challenge'
     const response = await browser.visit(`/auth/google/callback?code=abc&state=${consent.get('state')}`)
     await expectRefused(browser, response, `${SITE}/fuhdev/?signin=failed`)
+    expect(log).toHaveBeenCalledExactlyOnceWith('google_token_exchange_failed', 400)
   })
 
   it('goes back quietly when the player cancels', async () => {
@@ -175,7 +177,9 @@ describe('sessions', () => {
     await signIn(here)
     await signIn(there)
     const token = here.jar.get('__Host-kslop_session')!
-    expect((await here.send('/auth/logout', { method: 'POST' })).status).toBe(200)
+    const logout = await here.send('/auth/logout', { method: 'POST' })
+    expect(logout.status).toBe(200)
+    expect(await logout.json()).toEqual({ authenticated: false })
     expect(here.jar.has('__Host-kslop_session')).toBe(false)
     here.jar.set('__Host-kslop_session', token)
     expect(await session(here)).toEqual({ authenticated: false })
@@ -213,7 +217,7 @@ describe('origins', () => {
     const preflight = await new Browser().send('/api/saves/fuhdev', { method: 'OPTIONS' })
     expect(preflight.status).toBe(204)
     expect(preflight.headers.get('Access-Control-Allow-Methods')).toBe('GET, PUT, POST, DELETE')
-    expect(preflight.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type, If-Match')
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type, If-Match, X-Kslop-User')
     expect((await new Browser().send('/api/saves/fuhdev', { method: 'OPTIONS', origin: 'https://evil.example' })).status).toBe(403)
   })
 })
