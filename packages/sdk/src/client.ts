@@ -97,7 +97,7 @@ export interface KslopClient<Save> {
   recordPlay(summary?: PlaySummary): Promise<void>
   /** Returns a function that removes it. */
   mountAccountBadge(container: HTMLElement, options?: BadgeOptions): () => void
-  /** Stops timers and listeners and closes the conflict dialog. */
+  /** Stops timers and listeners and closes the conflict dialog. A sync under way no longer touches the page. */
   destroy(): void
 }
 
@@ -121,6 +121,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   let loading = false
   /** True once the page is reloading to pick up a cloud save. */
   let handedOver = false
+  let destroyed = false
   let firstCatchUp: Promise<void> | undefined
   let dialog: ConflictDialog | undefined
   const listeners = new Set<(state: KslopState) => void>()
@@ -205,14 +206,15 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
 
   /** Whichever side changed since they last agreed wins. When both did, the player decides. */
   async function reconcile(remote: CloudSave | null): Promise<void> {
+    if (destroyed) return
     const text = localText()
     if (!remote) return text === null ? set({ status: 'synced' }) : upload(text, null)
     if (remote.schemaVersion > schemaVersion) return set({ status: 'newer' })
     if (text === null) return deliver(remote)
 
     const local = await etagOf(note().schemaVersion, text)
-    // The game may have saved while that was worked out.
-    if (localText() !== text) return reconcile(remote)
+    // The game may have saved, or destroyed this client, while that was worked out.
+    if (destroyed || localText() !== text) return reconcile(remote)
     if (local === remote.etag) {
       agree(remote.etag, text)
       return set({ status: 'synced' })
@@ -361,6 +363,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       return mountAccountBadge(client, container, badge)
     },
     destroy() {
+      destroyed = true
       clearTimeout(timer)
       dialog?.close()
       listeners.clear()

@@ -40,10 +40,22 @@ function open(options: Partial<KslopOptions<Save>> = {}) {
 
 const onDevice = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')
 const inCloud = () => api.saves.get('fuhdev')?.payload
-/** Long enough for the next upload, plus real time for the hashing, which no fake clock covers. */
+/** Hashing runs on real threads, which no fake clock covers, so it is counted to know when the work is over. */
+let hashing = 0
+const digest = crypto.subtle.digest.bind(crypto.subtle)
+crypto.subtle.digest = async (algorithm, data) => {
+  hashing++
+  try {
+    return await digest(algorithm, data)
+  } finally {
+    hashing--
+  }
+}
+/** Long enough for the next upload, and for everything it sets off. */
 const settle = async () => {
   await vi.advanceTimersByTimeAsync(5000)
-  for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+  do await new Promise<void>((resolve) => setImmediate(resolve))
+  while (hashing > 0)
 }
 const dialogs = () => [...document.body.children].filter((node) => node.shadowRoot?.querySelector('[role=dialog]'))
 
@@ -301,6 +313,30 @@ describe('a conflict', () => {
     await api.store('fuhdev', { level: 11 })
     await open().loadSave()
     expect(dialogs()).toHaveLength(1)
+  })
+})
+
+describe('a client destroyed during a sync', () => {
+  it('asks the player nothing', async () => {
+    const client = await synced()
+    await api.store('fuhdev', { level: 9 })
+    client.save({ level: 6 })
+    const sync = client.sync()
+    client.destroy()
+    await sync
+    expect(dialogs()).toHaveLength(0)
+    expect([onDevice(), inCloud()]).toEqual([{ level: 6 }, { level: 9 }])
+  })
+
+  it('leaves a cloud save for the next one to pick up', async () => {
+    const onCloudSave = vi.fn()
+    const client = await synced({ onCloudSave })
+    await api.store('fuhdev', { level: 9 })
+    const sync = client.sync()
+    client.destroy()
+    await sync
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(onDevice()).toEqual({ level: 5 })
   })
 })
 
