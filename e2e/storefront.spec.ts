@@ -1,0 +1,177 @@
+import type { Page } from '@playwright/test'
+import { expect, expectNoSidewaysScroll, getSave, newName, putSave, signIn, SITE, STORE, test } from './player'
+
+const spotlight = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
+const card = (page: Page, name: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: new RegExp(`${name}(?! *$)`) }).first()
+
+test('the whole storefront works from the keyboard', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await page.goto(STORE)
+  await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+  const play = page.getByRole('region', { name: 'Spotlight' }).getByRole('link', { name: /^Play/ })
+  const resting = await play.boundingBox()
+
+  // The first press lands on the shelf, and moving along it changes the spotlight.
+  await page.keyboard.press('ArrowRight')
+  await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+  await expect(spotlight(page, 'Fuh You Dev Tycoon')).toBeVisible()
+
+  // PLAY follows the spotlight without moving, and going past the end of the hero turns to the next game.
+  await page.keyboard.press('ArrowUp')
+  await expect(play).toBeFocused()
+  await expect(play).toHaveAttribute('href', 'https://kaushrajesh.com/fuhdev/')
+  expect(await play.boundingBox()).toEqual(resting)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
+
+  // Down returns to the chosen card. Enter opens it on PLAY, and Escape comes back to the same card.
+  await page.keyboard.press('ArrowDown')
+  await expect(card(page, 'Wirt Dash')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
+  await expect(page).toHaveTitle('Wirt Dash on kslop')
+  await expect(page.getByRole('link', { name: 'Play Wirt Dash' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(STORE)
+  await expect(card(page, 'Wirt Dash')).toBeFocused()
+
+  // Up twice is the menu.
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(page.getByRole('link', { name: 'Library' })).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(`${STORE}saves/`)
+})
+
+test('a finger swipes the spotlight and opens a game', async ({ page, isMobile, browserName }) => {
+  test.skip(!isMobile, 'needs a touch screen')
+  await page.goto(STORE)
+  await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+
+  if (browserName === 'chromium') {
+    const touch = await page.context().newCDPSession(page)
+    const send = (type: string, x?: number) =>
+      touch.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: 260 }] })
+    await send('touchStart', 300)
+    for (const x of [260, 200, 140]) await send('touchMove', x)
+    await send('touchEnd')
+    await expect(spotlight(page, 'Cyberworlds')).toBeVisible()
+  }
+  await page.getByRole('button', { name: 'Fuh You Dev Tycoon' }).tap()
+  await expect(spotlight(page, 'Fuh You Dev Tycoon')).toBeVisible()
+  await page.getByRole('link', { name: 'Details' }).tap()
+  await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  await page.getByRole('button', { name: 'A hit lands in the fight' }).tap()
+  await expect(page.locator('.caption')).toHaveText(/^A hit lands/)
+  await page.goBack()
+  await expect(spotlight(page, 'Fuh You Dev Tycoon')).toBeVisible()
+})
+
+test('a mouse passing over the shelf changes nothing, and one that rests on a card does', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a mouse')
+  await page.clock.install()
+  await page.goto(STORE)
+  const { x, y } = (await card(page, 'Wirt Dash').boundingBox())!
+  await page.clock.pauseAt(Date.now() + 60_000)
+
+  await page.mouse.move(x + 100, y + 100)
+  await page.clock.runFor(60)
+  await page.mouse.move(100, 200)
+  await page.clock.runFor(1000)
+  await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+
+  await page.mouse.move(x + 100, y + 100)
+  await page.clock.runFor(120)
+  await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
+})
+
+test('PLAY remembers the game for next time', async ({ page }) => {
+  await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
+  await page.goto(`${STORE}games/cyberworlds/`)
+  await page.getByRole('link', { name: 'Play Cyberworlds' }).click()
+  await expect(page).toHaveURL('https://kaushrajesh.com/cyberworlds/')
+  await page.goto(STORE)
+  await expect(spotlight(page, 'Cyberworlds')).toBeVisible()
+  await expect(card(page, 'Cyberworlds')).toContainText('No save yet')
+})
+
+test('signing in and out from the saves page', async ({ page }) => {
+  await page.goto(`${STORE}saves/`)
+  await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
+  await page.getByRole('link', { name: 'Use a test account' }).click()
+  await expect(page).toHaveURL(`${STORE}saves/`)
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
+})
+
+test('a sign-in that fails says so once', async ({ page }) => {
+  await page.goto(`${STORE}saves/?signin=failed`)
+  await expect(page.getByRole('alert')).toHaveText('Google sign-in did not finish. Try it again.')
+  await expect(page).toHaveURL(`${STORE}saves/`)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
+  await expect(page.getByRole('alert')).toBeHidden()
+})
+
+test('a save can be read, exported and deleted, with the consequences spelled out', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await page.goto(`${STORE}games/cyberworlds/`)
+  await expect(page.getByText('Synced just now')).toBeVisible()
+
+  const exporting = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export save' }).click()
+  const download = await exporting
+  expect(download.suggestedFilename()).toBe('cyberworlds-cloud-save.json')
+
+  await page.getByRole('link', { name: 'Manage save' }).click()
+  await expect(page.getByRole('tabpanel')).toContainText('"awakened": true')
+  await expectNoSidewaysScroll(page)
+
+  await page.getByRole('tabpanel').focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('tabpanel')).toBeFocused()
+
+  await page.getByRole('button', { name: 'Delete cloud save' }).click()
+  const confirm = page.getByRole('dialog', { name: /^Delete the Cyberworlds save from the cloud/ })
+  await expect(confirm).toContainText('This is the only copy, and it cannot be brought back.')
+  await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(confirm).toBeHidden()
+  await expect(page).toHaveURL(/saves/)
+  expect(await getSave(page, 'cyberworlds')).not.toBeNull()
+
+  await page.getByRole('button', { name: 'Delete cloud save' }).click()
+  await confirm.getByRole('button', { name: 'Delete save' }).click()
+  await expect(confirm).toBeHidden()
+  await expect(page.getByRole('tab', { name: /^Cloud/ })).toContainText('No save')
+  expect(await getSave(page, 'cyberworlds')).toBeNull()
+})
+
+test('the preview shows a real conflict without touching real saves', async ({ page }) => {
+  await page.goto(`${STORE}saves/`)
+  await page.getByRole('button', { name: 'Win on both at once' }).click()
+  const chooser = page.getByRole('dialog', { name: 'Which save do you want to keep?' })
+  await expect(chooser).toContainText('17 of 48 stars')
+  await chooser.getByRole('button', { name: 'Keep cloud save' }).click()
+  await expect(chooser).toBeHidden()
+  await expect(page.locator('.demo dl')).toHaveText('This device17 of 48 starsCloud17 of 48 stars')
+  expect(await page.evaluate(() => localStorage.getItem('nightline90'))).toBeNull()
+})
+
+test('the library still works when the API is down', async ({ page }) => {
+  await page.route('http://localhost:8787/**', (route) => 
+    route.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': SITE, 'Access-Control-Allow-Credentials': 'true' } }),
+  )
+  await page.goto(`${STORE}saves/`)
+  await expect(page.getByRole('heading', { name: 'Cloud saves are out of reach' })).toBeVisible()
+  await page.unrouteAll()
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
+})
