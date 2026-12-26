@@ -1,0 +1,153 @@
+import { useRef, useState } from 'react'
+import { DEVICES, type Device, type Game, art } from './catalog'
+import { paths } from './router'
+import { exportSave } from './export'
+import { ago, type Standing } from './standing'
+import { Hero, Icon, Light, Link, Logo, Play, Progress, theme } from './ui'
+
+export function GameView({ game, standing }: { game: Game; standing: Standing }) {
+  const { lastPlayedAt, progress, cloud, device } = standing
+  return (
+    <main className="game" style={theme(game)}>
+      <header className="banner">
+        <div className="stage">
+          <Hero game={game} className="on" />
+        </div>
+        <h1>
+          <Logo game={game} />
+        </h1>
+      </header>
+
+      <section className="playbar" data-group aria-label="Play">
+        <Play game={game} data-first data-entry>
+          PLAY
+        </Play>
+        <dl>
+          <div>
+            <dt>Last played</dt>
+            <dd>{lastPlayedAt ? ago(lastPlayedAt) : 'Not yet'}</dd>
+          </div>
+          <div>
+            <dt>Progress</dt>
+            <dd>
+              {progress?.label ?? 'Not started'}
+              <Progress value={progress?.progress ?? 0} />
+            </dd>
+          </div>
+          <div>
+            <dt>Save</dt>
+            <dd>
+              <Light standing={standing} />
+            </dd>
+          </div>
+        </dl>
+        <div className="keys">
+          <button className="key" type="button" disabled={!cloud && !device} onClick={() => void exportSave(game, standing)}>
+            <Icon name="export" />
+            Export save
+          </button>
+          <Link className="key" to={paths.saveOf(game)}>
+            Manage save
+          </Link>
+        </div>
+      </section>
+
+      <div className="details">
+        <Showcase game={game} />
+        <section className="about">
+          <p className="lead">{game.line}</p>
+          <p>{game.about}</p>
+        </section>
+        <Controls game={game} />
+      </div>
+    </main>
+  )
+}
+
+/** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. */
+function Showcase({ game }: { game: Game }) {
+  const reel = useRef<HTMLUListElement>(null)
+  const [at, setAt] = useState(0)
+
+  return (
+    <section className="showcase" aria-label="Screenshots">
+      <ul
+        className="reel"
+        ref={reel}
+        tabIndex={-1}
+        onScroll={({ currentTarget }) => setAt(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))}
+      >
+        {game.shots.map((caption, index) => (
+          <li key={caption}>
+            <img src={art(game.id, String(index + 1))} width={1600} height={game.shotHeight} alt={caption} loading={index ? 'lazy' : 'eager'} />
+          </li>
+        ))}
+      </ul>
+      <p className="caption">{game.shots[at]}</p>
+      <div className="thumbs" data-group>
+        {game.shots.map((caption, index) => {
+          const show = () => reel.current!.scrollTo({ left: index * reel.current!.clientWidth })
+          return (
+            <button
+              key={caption}
+              type="button"
+              aria-label={caption}
+              aria-current={index === at}
+              data-entry={index === at || undefined}
+              onClick={show}
+              onFocus={show}
+            >
+              <img src={art(game.id, String(index + 1))} width={1600} height={game.shotHeight} alt="" loading="lazy" />
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
+/** Wide screens show every device side by side. Narrow ones show the chosen device alone. */
+function Controls({ game }: { game: Game }) {
+  const [device, setDevice] = useState<Device>(() => (matchMedia('(pointer: coarse)').matches ? 'Touch' : 'Keyboard'))
+  const cell = (keys: string[] | string | undefined) => {
+    if (keys === undefined) return <span className="none">None</span>
+    return typeof keys === 'string' ? keys : keys.map((key) => <kbd key={key}>{key}</kbd>)
+  }
+
+  return (
+    <section className="controls" data-device={device}>
+      <h2>Controls</h2>
+      <div className="segments" data-group role="group" aria-label="Show controls for">
+        {DEVICES.map((name) => (
+          <button key={name} type="button" aria-pressed={name === device} onClick={() => setDevice(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Action</th>
+            {DEVICES.map((name) => (
+              <th key={name} scope="col" data-for={name}>
+                {name}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {game.controls.map((control) => (
+            <tr key={control.does}>
+              <th scope="row">{control.does}</th>
+              {DEVICES.map((name) => (
+                <td key={name} data-for={name}>
+                  {cell(control[name])}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}

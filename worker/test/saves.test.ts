@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Browser, freshDatabase, signIn } from './browser'
+
+let player: Browser
+
+beforeEach(async () => {
+  await freshDatabase()
+  player = new Browser()
+  await signIn(player)
+})
+afterEach(() => vi.restoreAllMocks())
+
+const put = (browser: Browser, game: string, payload: unknown, ifMatch?: string, schemaVersion = 1) =>
+  browser.send(`/api/saves/${game}`, {
+    method: 'PUT',
+    body: { schemaVersion, payload },
+    ...(ifMatch && { headers: { 'If-Match': `"${ifMatch}"` } }),
+  })
+
+const etagOf = async (response: Response) => (await response.json<{ etag: string }>()).etag
+
+describe('cloud saves', () => {
+  it('stores a save and gives it back as it was', async () => {
+    const payload = { worlds: ['glass-meridian'], pace: 1.5, note: 'naïve ✦', nested: { ok: true, none: null } }
+    const written = await put(player, 'cyberworlds', payload, undefined, 7)
+    expect(written.status).toBe(200)
+    const info = await written.json<{ etag: string; updatedAt: number }>()
+    const read = await player.send('/api/saves/cyberworlds')
+    expect(read.status).toBe(200)
+    expect(await read.json()).toEqual({ schemaVersion: 7, payload, etag: info.etag, updatedAt: info.updatedAt, bytes: 93 })
+  })
+
+  it('replaces a save when the etag matches, and the etag moves on', async () => {
+    const first = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
+    const replaced = await put(player, 'fuhdev', { aura: 2 }, first)
+    expect(replaced.status).toBe(200)
+    expect(await etagOf(replaced)).not.toBe(first)
+    expect(await (await player.send('/api/saves/fuhdev')).json()).toMatchObject({ payload: { aura: 2 } })
+  })
+
+  it.each([
+    ['a stale etag', 'stale'],
+    ['no etag', undefined],
+  ])('answers 409 with the stored save for %s, and leaves it alone', async (_, ifMatch) => {
+    const etag = await etagOf(await put(player, 'wirt-dash', { best: { 1: 53.3 } }, undefined, 3))
+    const refused = await put(player, 'wirt-dash', { best: {} }, ifMatch, 3)
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({
+      error: 'conflict',
+      server: { schemaVersion: 3, payload: { best: { 1: 53.3 } }, etag, updatedAt: expect.any(Number), bytes: 19 },
+    })
+    expect(await (await player.send('/api/saves/wirt-dash')).json()).toMatchObject({ etag })
+  })
+
+  it('takes the same save twice, so a retry after a lost answer is not a conflict', async () => {
+    const first = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
+    await put(player, 'fuhdev', { aura: 2 }, first)
+    expect((await put(player, 'fuhdev', { aura: 2 }, first)).status).toBe(200)
+  })
+
+  it('lets one of two writers from the same copy win', async () => {
+    const etag = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
+    const answers = await Promise.all([put(player, 'fuhdev', { aura: 2 }, etag), put(player, 'fuhdev', { aura: 3 }, etag)])
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 409])
+  })
+
+  it('deletes a save, and a game that still holds the old etag can save again', async () => {
+    const etag = await etagOf(await put(player, 'nightline-90', { credits: 5 }))
+    expect((await player.send('/api/saves/nightline-90', { method: 'DELETE' })).status).toBe(204)
+    expect((await player.send('/api/saves/nightline-90')).status).toBe(204)
+    expect((await put(player, 'nightline-90', { credits: 6 }, etag)).status).toBe(200)
+  })
+
+  it('keeps players apart', async () => {
+    const other = new Browser()
+    vi.restoreAllMocks()
+    await signIn(other, undefined, { sub: 'google-2' })
+    await put(player, 'fuhdev', { aura: 1 })
+    expect((await other.send('/api/saves/fuhdev')).status).toBe(204)
+    await other.send('/api/saves/fuhdev', { method: 'DELETE' })
+    expect((await player.send('/api/saves/fuhdev')).status).toBe(200)
+  })
+})
+
+describe('what a save may be', () => {
+  it('takes 256 KB and refuses one byte more', async () => {
+    const room = 256 * 1024 - JSON.stringify({ schemaVersion: 1, payload: '' }).length
+    expect((await put(player, 'fuhdev', 'x'.repeat(room))).status).toBe(200)
+    const refused = await put(player, 'cyberworlds', 'x'.repeat(room + 1))
+    expect(refused.status).toBe(413)
+    expect(await refused.json()).toEqual({ error: 'too_large', limit: 262144 })
+    expect((await player.send('/api/saves/cyberworlds')).status).toBe(204)
+  })
+
+  it.each([
+    ['text that is not JSON', '{oops', 'bad_json'],
+    ['a bare list', '[]', 'bad_json'],
+    ['no payload', '{"schemaVersion":1}', 'missing_payload'],
+    ['a schema version that is not a whole number', '{"schemaVersion":1.5,"payload":{}}', 'bad_schema_version'],
+  ])('refuses %s', async (_, body, error) => {
+    const response = await player.send('/api/saves/fuhdev', { method: 'PUT', body })
+    expect(response.status).toBe(400)
+    expect(await response.json()).toEqual({ error })
+  })
+
+  it('refuses a game that is not in the catalog', async () => {
+    const response = await put(player, 'half-life-3', {})
+    expect(response.status).toBe(404)
+    expect(await response.json()).toEqual({ error: 'unknown_game' })
+  })
+
+  it.each([
+    ['GET', '/api/saves'],
+    ['GET', '/api/saves/fuhdev'],
+    ['PUT', '/api/saves/fuhdev'],
+    ['DELETE', '/api/saves/fuhdev'],
+    ['POST', '/api/stats/fuhdev'],
+  ])('refuses a signed-out %s %s', async (method, path) => {
+    expect((await new Browser().send(path, { method })).status).toBe(401)
+  })
+
+  it.each([
+    ['PUT', '/api/saves/fuhdev'],
+    ['DELETE', '/api/saves/fuhdev'],
+    ['POST', '/api/stats/fuhdev'],
+  ])('refuses a %s to %s from another site even with the cookie', async (method, path) => {
+    await put(player, 'fuhdev', { aura: 1 })
+    expect((await player.send(path, { method, origin: 'https://evil.example' })).status).toBe(403)
+    expect(await (await player.send('/api/saves/fuhdev')).json()).toMatchObject({ payload: { aura: 1 } })
+  })
+})
+
+describe('play stats', () => {
+  const play = (summary?: unknown) => player.send('/api/stats/cyberworlds', { method: 'POST', body: { summary } })
+
+  it('counts sessions and keeps the latest summary', async () => {
+    await play({ label: '2 of 7 worlds', progress: 0.25 })
+    await play({ label: '3 of 7 worlds', progress: 0.5 })
+    const last = await play()
+    expect(await last.json()).toEqual({
+      lastPlayedAt: expect.any(Number),
+      sessions: 3,
+      summary: { label: '3 of 7 worlds', progress: 0.5 },
+    })
+  })
+
+  it.each([
+    ['no label', { progress: 0.5 }],
+    ['an empty label', { label: '' }],
+    ['a label over 60 characters', { label: 'x'.repeat(61) }],
+    ['progress past the end', { label: 'Done', progress: 1.1 }],
+  ])('refuses a summary with %s', async (_, summary) => {
+    expect((await play(summary)).status).toBe(400)
+  })
+
+  it('refuses a summary too big to be one', async () => {
+    expect((await play({ label: 'ok', extra: 'x'.repeat(1024) })).status).toBe(413)
+  })
+
+  it('lists every game with a save or a session, without the payloads', async () => {
+    await put(player, 'fuhdev', { aura: 1 }, undefined, 8)
+    await play({ label: '1 of 7 worlds' })
+    expect(await (await player.send('/api/saves')).json()).toEqual({
+      games: [
+        { gameId: 'cyberworlds', save: null, stats: { lastPlayedAt: expect.any(Number), sessions: 1, summary: { label: '1 of 7 worlds' } } },
+        { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: expect.any(Number), etag: expect.any(String), bytes: 10 }, stats: null },
+      ],
+    })
+  })
+})

@@ -1,0 +1,23 @@
+{
+  "name": "kslop",
+  "version": "1.0.0",
+  "description": "Cloud saves and sign-in for games on kaushrajesh.com",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": "./src/kslop.ts",
+    "./contract": "./src/contract.ts",
+    "./fake-api": "./src/fake-api.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build && tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

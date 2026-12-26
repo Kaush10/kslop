@@ -1,0 +1,74 @@
+import type { AnchorHTMLAttributes, CSSProperties, ReactNode } from 'react'
+import { type Game, art } from './catalog'
+import { navigate } from './router'
+import { noteLaunch, type Standing } from './standing'
+
+const ICONS = {
+  play: <path d="M6 3.6v12.8a.8.8 0 0 0 1.2.7l10.4-6.4a.8.8 0 0 0 0-1.4L7.2 2.9A.8.8 0 0 0 6 3.6Z" fill="currentColor" stroke="none" />,
+  library: <path d="M3 4h6v5H3zM11 4h6v5h-6zM3 11h6v5H3zM11 11h6v5h-6z" />,
+  saves: <path d="M4 3h9l3 3v11H4zM7 3v4h5V3M7 12h6M7 14.5h6" />,
+  support: <path d="M10 16.5S3.5 12.7 3.5 8.1A3.5 3.5 0 0 1 10 6.2a3.5 3.5 0 0 1 6.5 1.9c0 4.6-6.5 8.4-6.5 8.4Z" />,
+  export: <path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 16.5h12" />,
+  delete: <path d="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.6l.7-11M8.5 8.5v5M11.5 8.5v5" />,
+}
+
+export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
+  <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+    {ICONS[name]}
+  </svg>
+)
+
+/** Sets the colours of everything inside to one game's. */
+export const theme = ({ accent, shade, focus, tabletFocus = focus }: Game) =>
+  ({ '--accent': accent, '--shade': shade, '--focus': focus, '--tablet-focus': tabletFocus }) as CSSProperties
+
+/** A link to another screen of the storefront. */
+export function Link({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+  return (
+    <a
+      {...rest}
+      href={to}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        navigate(to)
+      }}
+    />
+  )
+}
+
+export const Play = ({ game, children, ...rest }: { game: Game; children?: ReactNode } & AnchorHTMLAttributes<HTMLAnchorElement>) => (
+  <a className="key play" aria-label={`Play ${game.name}`} {...rest} href={game.url} onClick={() => noteLaunch(game.id)}>
+    <Icon name="play" />
+    {children}
+  </a>
+)
+
+export const Logo = ({ game }: { game: Game }) => (
+  <img className="logo" src={game.logo.src} width={game.logo.width} height={game.logo.height} alt={game.name} />
+)
+
+export const Hero = ({ game, ...rest }: { game: Game; className?: string; onLoad?: () => void }) => (
+  <img
+    {...rest}
+    src={art(game.id, 'hero-1200')}
+    srcSet={`${art(game.id, 'hero-1200')} 1200w, ${art(game.id, 'hero-2400')} 2400w`}
+    // The art covers a box that is often taller than it is wide, so it is drawn wider than the screen.
+    sizes="max(100vw, 120vh)"
+    style={theme(game)}
+    alt=""
+    draggable={false}
+  />
+)
+
+export const Light = ({ standing: { light, status } }: { standing: Standing }) => (
+  <span className="light" data-light={light}>
+    {status}
+  </span>
+)
+
+export const Progress = ({ value }: { value: number }) => (
+  <span className="progress">
+    <span style={{ scale: `${value} 1` }} />
+  </span>
+)

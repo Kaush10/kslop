@@ -1,0 +1,68 @@
+import { test as base, expect, type Page } from '@playwright/test'
+import type { GameId, Json, PlaySummary } from 'kslop/contract'
+
+export { expect }
+
+export const SITE = 'http://localhost:4173'
+export const STORE = `${SITE}/kslop/`
+export const API = 'http://localhost:8787'
+
+/** No page may make a sound while these run: Web Audio renders to memory and media never starts. */
+const silence = () => {
+  const Silent = class extends OfflineAudioContext {
+    constructor() {
+      super(2, 44100, 44100)
+    }
+  }
+  Object.assign(window, { AudioContext: Silent, webkitAudioContext: Silent })
+  HTMLMediaElement.prototype.play = () => Promise.resolve()
+}
+
+/** A page that fails its test if anything goes wrong in the console. */
+export const test = base.extend<{ page: Page }>({
+  page: async ({ page }, use) => {
+    const trouble: string[] = []
+    page.on('pageerror', (error) => trouble.push(String(error)))
+    page.on('console', (message) => {
+      if (message.type() === 'error' || message.type() === 'warning') trouble.push(`${message.text()} ${message.location().url}`)
+    })
+    await page.addInitScript(silence)
+    await use(page)
+    expect(trouble.filter((line) => !EXPECTED.some((known) => known.test(line)))).toEqual([])
+  },
+})
+
+/** Browsers report these themselves. A 409 is how the API says two saves differ, and some tests cut the API off. */
+const EXPECTED = [/status of 409/, /status of 503/, /ERR_INTERNET_DISCONNECTED/, /WebKit encountered an internal error/]
+
+/** A name nobody else in the run has, so every test gets its own account. */
+export const newName = () => `player-${crypto.randomUUID().slice(0, 8)}`
+
+export async function signIn(page: Page, name: string, returnTo = STORE) {
+  await page.goto(`${API}/auth/mock/start?as=${name}&return_to=${encodeURIComponent(returnTo)}`)
+  await expect(page).toHaveURL(returnTo)
+}
+
+/** Talks to the API as the signed-in player, the way a game on another device would. */
+export async function putSave(page: Page, game: GameId, payload: Json, etag?: string) {
+  const response = await page.request.put(`${API}/api/saves/${game}`, {
+    headers: { Origin: SITE, ...(etag && { 'If-Match': `"${etag}"` }) },
+    data: { schemaVersion: 1, payload },
+  })
+  expect(response.status()).toBe(200)
+}
+
+export async function getSave(page: Page, game: GameId) {
+  const response = await page.request.get(`${API}/api/saves/${game}`)
+  return response.status() === 204 ? null : ((await response.json()) as { payload: Json; etag: string })
+}
+
+export async function postStats(page: Page, game: GameId, summary: PlaySummary) {
+  const response = await page.request.post(`${API}/api/stats/${game}`, { headers: { Origin: SITE }, data: { summary } })
+  expect(response.status()).toBe(200)
+}
+
+/** Nothing sticks out of the side of the screen. */
+export async function expectNoSidewaysScroll(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+}

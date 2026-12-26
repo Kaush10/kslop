@@ -1,0 +1,197 @@
+import type { Session, User } from 'kslop/contract'
+import type { Config } from './config'
+import { randomToken, sha256, sign, unsign } from './crypto'
+import { HttpError, json, readCookie, redirect } from './http'
+
+const STATE_SECONDS = 10 * 60
+const SESSION_SECONDS = 30 * 24 * 60 * 60
+
+/** __Host- cookies must be Secure and cannot be set for or by any other subdomain. */
+const cookieName = (config: Config, name: string) => (config.secure ? `__Host-${name}` : name)
+
+const cookie = (config: Config, name: string, value: string, maxAge: number) =>
+  `${cookieName(config, name)}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${config.secure ? '; Secure' : ''}`
+
+const home = (config: Config) => `${config.allowedOrigins[0]}/kslop/`
+
+/** Where to send the player afterwards. Only pages on an allowed origin qualify. */
+function returnTo(url: URL, config: Config): string {
+  const raw = url.searchParams.get('return_to')
+  if (raw === null) return home(config)
+  const target = URL.canParse(raw) ? new URL(raw) : null
+  if (!target || !config.allowedOrigins.includes(target.origin)) throw new HttpError(400, { error: 'bad_return_to' })
+  return target.href
+}
+
+function failed(to: string, reason: 'cancelled' | 'failed', config: Config): Response {
+  const target = new URL(to)
+  target.searchParams.set('signin', reason)
+  return redirect(target.href, [cookie(config, 'kslop_state', '', 0)])
+}
+
+export async function startGoogle(url: URL, config: Config): Promise<Response> {
+  const redirectTo = returnTo(url, config)
+  const [state, verifier, now] = [randomToken(), randomToken(), Date.now()]
+  await config.DB.batch([
+    config.DB.prepare('DELETE FROM oauth_states WHERE expires_at <= ?').bind(now),
+    config.DB.prepare('INSERT INTO oauth_states (state, code_verifier, redirect_to, expires_at) VALUES (?, ?, ?, ?)').bind(
+      state,
+      verifier,
+      redirectTo,
+      now + STATE_SECONDS * 1000,
+    ),
+  ])
+  const google = new URL('https://accounts.google.com/o/oauth2/v2/auth')
+  google.search = new URLSearchParams({
+    client_id: config.GOOGLE_CLIENT_ID,
+    redirect_uri: `${config.API_ORIGIN}/auth/google/callback`,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    code_challenge: await sha256(verifier),
+    code_challenge_method: 'S256',
+    prompt: 'select_account',
+  }).toString()
+  // The cookie ties the answer to this browser, so nobody can finish their own sign-in in someone else's.
+  return redirect(google.href, [cookie(config, 'kslop_state', state, STATE_SECONDS)])
+}
+
+export async function finishGoogle(request: Request, url: URL, config: Config): Promise<Response> {
+  const state = url.searchParams.get('state')
+  if (!state || readCookie(request, cookieName(config, 'kslop_state')) !== state) return failed(home(config), 'failed', config)
+
+  // Deleting on read makes each state work once.
+  const pending = await config.DB.prepare('DELETE FROM oauth_states WHERE state = ? RETURNING code_verifier, redirect_to, expires_at')
+    .bind(state)
+    .first<{ code_verifier: string; redirect_to: string; expires_at: number }>()
+  if (!pending || pending.expires_at <= Date.now()) return failed(home(config), 'failed', config)
+
+  const code = url.searchParams.get('code')
+  if (!code) return failed(pending.redirect_to, 'cancelled', config)
+
+  const profile = await exchange(code, pending.code_verifier, config)
+  if (!profile) return failed(pending.redirect_to, 'failed', config)
+  return signIn(profile, pending.redirect_to, config)
+}
+
+/** For local work without Google credentials. `as` picks which test player to be. */
+export async function startMock(url: URL, config: Config): Promise<Response> {
+  if (!config.mockAuth) throw new HttpError(403, { error: 'mock_auth_disabled' })
+  const name = url.searchParams.get('as') ?? 'Test player'
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+  return signIn({ sub: `mock:${id}`, email: `${id}@example.test`, name, picture: null }, returnTo(url, config), config)
+}
+
+interface Profile {
+  sub: string
+  email: string
+  name: string
+  picture: string | null
+}
+
+/**
+ * Trades the code for an ID token and checks its claims. The token comes straight from Google over TLS, which OpenID
+ * Connect Core 3.1.3.7 accepts in place of checking its signature.
+ */
+async function exchange(code: string, verifier: string, config: Config): Promise<Profile | undefined> {
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      client_id: config.GOOGLE_CLIENT_ID,
+      client_secret: config.GOOGLE_CLIENT_SECRET,
+      code,
+      code_verifier: verifier,
+      grant_type: 'authorization_code',
+      redirect_uri: `${config.API_ORIGIN}/auth/google/callback`,
+    }),
+  })
+  if (!response.ok) {
+    console.error('Google refused the code', response.status, await response.text())
+    return undefined
+  }
+  const { id_token } = await response.json<{ id_token?: unknown }>()
+  const claims = typeof id_token === 'string' ? readClaims(id_token) : undefined
+  if (
+    !claims ||
+    (claims.iss !== 'https://accounts.google.com' && claims.iss !== 'accounts.google.com') ||
+    claims.aud !== config.GOOGLE_CLIENT_ID ||
+    typeof claims.exp !== 'number' ||
+    claims.exp * 1000 <= Date.now() ||
+    typeof claims.sub !== 'string' ||
+    typeof claims.email !== 'string'
+  ) {
+    console.error('Google sent an ID token that does not check out')
+    return undefined
+  }
+  return {
+    sub: claims.sub,
+    email: claims.email,
+    name: typeof claims.name === 'string' ? claims.name : claims.email.split('@')[0]!,
+    picture: typeof claims.picture === 'string' ? claims.picture : null,
+  }
+}
+
+function readClaims(token: string): Record<string, unknown> | undefined {
+  try {
+    const bytes = Uint8Array.fromBase64(token.split('.')[1] ?? '', { alphabet: 'base64url' })
+    return JSON.parse(new TextDecoder().decode(bytes))
+  } catch {
+    return undefined
+  }
+}
+
+async function signIn(profile: Profile, redirectTo: string, config: Config): Promise<Response> {
+  const now = Date.now()
+  const user = await config.DB.prepare(
+    `INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+     ON CONFLICT (google_sub) DO UPDATE SET
+       email = excluded.email, display_name = excluded.display_name, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at
+     RETURNING id`,
+  )
+    .bind(crypto.randomUUID(), profile.sub, profile.email, profile.name, profile.picture, now)
+    .first<{ id: string }>()
+
+  const session = randomToken()
+  await config.DB.batch([
+    config.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now),
+    config.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').bind(
+      session,
+      user!.id,
+      now + SESSION_SECONDS * 1000,
+      now,
+    ),
+  ])
+  return redirect(redirectTo, [
+    cookie(config, 'kslop_session', await sign(session, config.SESSION_SECRET), SESSION_SECONDS),
+    cookie(config, 'kslop_state', '', 0),
+  ])
+}
+
+async function sessionId(request: Request, config: Config): Promise<string | undefined> {
+  const token = readCookie(request, cookieName(config, 'kslop_session'))
+  return token && unsign(token, config.SESSION_SECRET)
+}
+
+export async function findUser(request: Request, config: Config): Promise<User | null> {
+  const id = await sessionId(request, config)
+  if (!id) return null
+  return config.DB.prepare(
+    `SELECT users.id, display_name AS name, email, avatar_url AS avatarUrl
+     FROM sessions JOIN users ON users.id = sessions.user_id
+     WHERE sessions.id = ? AND sessions.expires_at > ?`,
+  )
+    .bind(id, Date.now())
+    .first<User>()
+}
+
+export async function getSession(request: Request, config: Config): Promise<Response> {
+  const user = await findUser(request, config)
+  return json((user ? { authenticated: true, user } : { authenticated: false }) satisfies Session)
+}
+
+export async function logout(request: Request, config: Config): Promise<Response> {
+  const id = await sessionId(request, config)
+  if (id) await config.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run()
+  return json({ authenticated: false } satisfies Session, 200, { 'Set-Cookie': cookie(config, 'kslop_session', '', 0) })
+}

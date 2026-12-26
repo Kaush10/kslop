@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-e2e/
+.wrangler/
+.dev.vars
+*.tgz
+test-results/
+playwright-report/
+.audit/
+.DS_Store

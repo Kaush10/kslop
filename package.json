@@ -1,0 +1,18 @@
+{
+  "name": "kslop-workspace",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "workspaces": ["packages/sdk", "worker", "web"],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces && tsc -p e2e",
+    "test": "npm test --workspaces --if-present",
+    "build": "npm run build -w kslop && npm run build -w web",
+    "e2e": "npm run build -w kslop && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.0.0",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,87 @@
+import { type GameId, type GameRecord, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
+import type { Account } from './account'
+import { type Game, GAMES } from './catalog'
+
+/** This browser's own copy of a save. The games share this site's origin, so the storefront can read them. */
+export interface DeviceSave {
+  text: string
+  bytes: number
+  progress: PlaySummary | null
+}
+
+export function readDeviceSave(game: Game): DeviceSave | null {
+  try {
+    const text = localStorage.getItem(game.saveKey)
+    if (text === null) return null
+    const save: unknown = JSON.parse(text)
+    if (typeof save !== 'object' || save === null) return null
+    return { text, bytes: new TextEncoder().encode(text).length, progress: game.progress(save as Record<string, unknown>) }
+  } catch {
+    return null
+  }
+}
+
+/** Everything the storefront says about where a player stands in one game. */
+export interface Standing {
+  device: DeviceSave | null
+  cloud: SaveInfo | null
+  lastPlayedAt: number | null
+  progress: PlaySummary | null
+  /** The light, and the words beside it. */
+  light: 'on' | 'warn' | 'off'
+  status: string
+}
+
+export type Standings = Record<GameId, Standing>
+
+export const allStandings = (account: Account) => Object.fromEntries(GAMES.map((game) => [game.id, standing(game, account)])) as Standings
+
+export function standing(game: Game, account: Account): Standing {
+  const record: GameRecord | undefined = account.games[game.id]
+  const device = readDeviceSave(game)
+  const cloud = record?.save ?? null
+  const local = readLocalPlay(game.id)
+  const launched = readLaunch(game.id)
+  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, launched) || null
+  const progress = record?.stats?.summary ?? local?.summary ?? device?.progress ?? null
+  const [light, status] = describe(account, device, cloud)
+  return { device, cloud, lastPlayedAt, progress, light, status }
+}
+
+function describe(account: Account, device: DeviceSave | null, cloud: SaveInfo | null): [Standing['light'], string] {
+  if (cloud) return ['on', `Synced ${ago(cloud.updatedAt)}`]
+  if (device) return account.status === 'signed-in' ? ['warn', 'Only on this device'] : ['off', 'Saved on this device']
+  return ['off', 'No save yet']
+}
+
+const launchKey = (id: GameId) => `kslop.launched.${id}`
+
+/** The storefront's own note of the last launch, for games that do not report their sessions yet. */
+export function noteLaunch(id: GameId): void {
+  try {
+    localStorage.setItem(launchKey(id), String(Date.now()))
+  } catch {
+    // Without storage there is nothing to remember.
+  }
+}
+
+function readLaunch(id: GameId): number {
+  try {
+    return Number(localStorage.getItem(launchKey(id)))
+  } catch {
+    return 0
+  }
+}
+
+const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+
+export function ago(time: number, now = Date.now()): string {
+  const minutes = Math.round((time - now) / 60_000)
+  if (minutes > -1) return 'just now'
+  if (minutes > -60) return relative.format(minutes, 'minute')
+  if (minutes > -60 * 24) return relative.format(Math.round(minutes / 60), 'hour')
+  if (minutes > -60 * 24 * 30) return relative.format(Math.round(minutes / 60 / 24), 'day')
+  return new Date(time).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)

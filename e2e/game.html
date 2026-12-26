@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A game</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100svh;
+        background: #1b2733;
+        color: #fff;
+        font: 24px system-ui;
+      }
+      #corner {
+        position: fixed;
+        top: 16px;
+        left: 16px;
+      }
+      #score {
+        display: block;
+        padding-top: 40svh;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="corner"></div>
+    <output id="score"></output>
+    <script type="module">
+      // As small as a game that uses the SDK can be. It keeps its own save under its own key, as the real ones do.
+      import { createKslopClient } from './kslop.js'
+
+      const kslop = createKslopClient({
+        gameId: 'wirt-dash',
+        schemaVersion: 1,
+        apiBase: 'http://localhost:8787',
+        localStorageKey: 'tiny-game',
+        describeSave: ({ coins }) => `${coins} coins`,
+      })
+      const loaded = await kslop.loadSave()
+      let coins = loaded?.payload.coins ?? 0
+      const draw = () => (document.querySelector('#score').textContent = `${coins} coins`)
+      draw()
+      kslop.mountAccountBadge(document.querySelector('#corner'), { accent: '#46e4d4' })
+
+      // Space earns a coin, unless the SDK's own panels have the keyboard.
+      addEventListener('keydown', (event) => {
+        if (event.code !== 'Space') return
+        coins += 1
+        kslop.save({ coins })
+        draw()
+      })
+      Object.assign(window, { kslop })
+    </script>
+  </body>
+</html>

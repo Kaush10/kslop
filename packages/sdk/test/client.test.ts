@@ -1,0 +1,439 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createFakeApi } from '../src/fake-api'
+import { createKslopClient, type KslopClient, type KslopOptions, readLocalPlay } from '../src/kslop'
+
+declare const setImmediate: (run: () => void) => void
+
+type Save = { level: number }
+const KEY = 'fuhdev.ride.v1'
+const player = { id: 'u1', name: 'Player One', email: 'player@example.test', avatarUrl: null }
+
+let api: ReturnType<typeof createFakeApi>
+let clients: KslopClient<Save>[]
+
+beforeEach(() => {
+  // jsdom has no popovers. The browser tests cover the real one.
+  HTMLElement.prototype.showPopover = () => {}
+  vi.useFakeTimers({ now: new Date('2026-12-25T12:00:00Z'), toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] })
+  localStorage.clear()
+  api = createFakeApi(player)
+  clients = []
+})
+afterEach(() => {
+  for (const client of clients) client.destroy()
+  vi.useRealTimers()
+})
+
+/** What a game does on each visit. */
+function open(options: Partial<KslopOptions<Save>> = {}) {
+  const client = createKslopClient<Save>({
+    gameId: 'fuhdev',
+    schemaVersion: 1,
+    localStorageKey: KEY,
+    fetch: api.fetch,
+    describeSave: ({ level }) => `Level ${level}`,
+    ...options,
+  })
+  clients.push(client)
+  return client
+}
+
+const onDevice = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')
+const inCloud = () => api.saves.get('fuhdev')?.payload
+/** Hashing runs on real threads, which no fake clock covers, so it is counted to know when the work is over. */
+let hashing = 0
+const digest = crypto.subtle.digest.bind(crypto.subtle)
+crypto.subtle.digest = async (algorithm, data) => {
+  hashing++
+  try {
+    return await digest(algorithm, data)
+  } finally {
+    hashing--
+  }
+}
+/** Long enough for the next upload, and for everything it sets off. */
+const settle = async () => {
+  await vi.advanceTimersByTimeAsync(5000)
+  do await new Promise<void>((resolve) => setImmediate(resolve))
+  while (hashing > 0)
+}
+const dialogs = () => [...document.body.children].filter((node) => node.shadowRoot?.querySelector('[role=dialog]'))
+
+/** A signed-in player whose device and cloud both hold level 5. */
+async function synced(options?: Partial<KslopOptions<Save>>) {
+  api.signedIn = true
+  const client = open(options)
+  await client.loadSave()
+  client.save({ level: 5 })
+  await settle()
+  expect(client.state.status).toBe('synced')
+  expect(inCloud()).toEqual({ level: 5 })
+  return client
+}
+
+/** The same, after another device and this one have both moved on. */
+async function conflicted(options?: Partial<KslopOptions<Save>>) {
+  const client = await synced(options)
+  await api.store('fuhdev', { level: 9 })
+  client.save({ level: 6 })
+  await settle()
+  expect(client.state.status).toBe('conflict')
+  return client
+}
+
+describe('playing as a guest', () => {
+  it('saves in the game’s own key and format, at once, and uploads nothing', async () => {
+    const client = open()
+    expect(await client.loadSave()).toBeNull()
+    client.save({ level: 2 })
+    expect(localStorage.getItem(KEY)).toBe('{"level":2}')
+    await settle()
+    expect(client.state).toEqual({ user: null, status: 'guest' })
+    expect(api.log).toEqual(['GET /auth/session'])
+  })
+
+  it('picks up a save the game made before it had the SDK', async () => {
+    localStorage.setItem(KEY, '{"level":31}')
+    expect(await open().loadSave()).toEqual({ payload: { level: 31 }, schemaVersion: 1 })
+  })
+
+  it('treats a damaged save as no save', async () => {
+    localStorage.setItem(KEY, '{"level":')
+    expect(await open().loadSave()).toBeNull()
+  })
+
+  it('keeps going in memory when the browser refuses storage', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const client = open({ localStorageKey: 'elsewhere' })
+    client.save({ level: 3 })
+    vi.restoreAllMocks()
+    expect(await client.loadSave()).toMatchObject({ payload: { level: 3 } })
+  })
+})
+
+describe('offline', () => {
+  it('starts from this device, and uploads once the connection is back', async () => {
+    localStorage.setItem(KEY, '{"level":4}')
+    api.signedIn = true
+    api.online = false
+    const client = open()
+    expect(await client.loadSave()).toMatchObject({ payload: { level: 4 } })
+    expect(client.state.status).toBe('offline')
+    client.save({ level: 5 })
+    expect(onDevice()).toEqual({ level: 5 })
+    api.online = true
+    dispatchEvent(new Event('online'))
+    await settle()
+    expect(client.state.status).toBe('synced')
+    expect(inCloud()).toEqual({ level: 5 })
+  })
+
+  it('gives up on a silent API after 2.5 seconds and lets the game start', async () => {
+    localStorage.setItem(KEY, '{"level":4}')
+    const client = open({ fetch: () => new Promise(() => {}) })
+    const loaded = vi.fn()
+    void client.loadSave().then(loaded)
+    await vi.advanceTimersByTimeAsync(2499)
+    expect(loaded).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(loaded).toHaveBeenCalledWith({ payload: { level: 4 }, schemaVersion: 1 })
+  })
+
+  it('tries again at most every five seconds however often the game saves', async () => {
+    const client = await synced()
+    api.online = false
+    api.log.length = 0
+    for (let level = 6; level < 26; level++) {
+      client.save({ level })
+      await vi.advanceTimersByTimeAsync(1000)
+    }
+    expect(api.log.length).toBeGreaterThanOrEqual(3)
+    expect(api.log.length).toBeLessThanOrEqual(4)
+    api.online = true
+    client.save({ level: 26 })
+    await settle()
+    expect(inCloud()).toEqual({ level: 26 })
+  })
+})
+
+describe('signing in', () => {
+  it('uploads a guest’s save when the cloud has none', async () => {
+    localStorage.setItem(KEY, '{"level":7}')
+    api.signedIn = true
+    const client = open()
+    await client.loadSave()
+    expect(client.state).toEqual({ user: player, status: 'synced' })
+    expect(inCloud()).toEqual({ level: 7 })
+  })
+
+  it('brings the cloud save to a new device', async () => {
+    api.signedIn = true
+    await api.store('fuhdev', { level: 40 })
+    expect(await open().loadSave()).toEqual({ payload: { level: 40 }, schemaVersion: 1 })
+    expect(onDevice()).toEqual({ level: 40 })
+  })
+
+  it('takes another device’s progress when nothing changed here since the last sync', async () => {
+    const first = await synced()
+    first.destroy()
+    await api.store('fuhdev', { level: 12 })
+    expect(await open().loadSave()).toMatchObject({ payload: { level: 12 } })
+    expect(dialogs()).toHaveLength(0)
+  })
+
+  it('uploads progress made after signing out, once the same player is back', async () => {
+    const client = await synced()
+    expect(await client.signOut()).toBe(true)
+    client.save({ level: 8 })
+    await settle()
+    expect(inCloud()).toEqual({ level: 5 })
+    api.signedIn = true
+    const back = open()
+    await back.loadSave()
+    expect(back.state.status).toBe('synced')
+    expect(inCloud()).toEqual({ level: 8 })
+  })
+
+  it('asks when a guest’s save and the cloud save have nothing in common', async () => {
+    localStorage.setItem(KEY, '{"level":3}')
+    api.signedIn = true
+    await api.store('fuhdev', { level: 40 })
+    const client = open()
+    expect(await client.loadSave()).toMatchObject({ payload: { level: 3 } })
+    expect(client.state.status).toBe('conflict')
+    expect(dialogs()).toHaveLength(1)
+    expect([onDevice(), inCloud()]).toEqual([{ level: 3 }, { level: 40 }])
+  })
+
+  it('asks when a different player signs in on the same browser', async () => {
+    const first = await synced()
+    first.destroy()
+    api = createFakeApi({ ...player, id: 'u2' })
+    api.signedIn = true
+    await api.store('fuhdev', { level: 40 })
+    const client = open()
+    await client.loadSave()
+    expect(client.state.status).toBe('conflict')
+  })
+})
+
+describe('signing out', () => {
+  it('uploads what is waiting, then leaves the save on this device', async () => {
+    const client = await synced()
+    client.save({ level: 6 })
+    await client.signOut()
+    expect(client.state).toEqual({ user: null, status: 'guest' })
+    expect(inCloud()).toEqual({ level: 6 })
+    expect(onDevice()).toEqual({ level: 6 })
+  })
+
+  it('stays signed in when the API cannot be told', async () => {
+    const client = await synced()
+    api.online = false
+    expect(await client.signOut()).toBe(false)
+    expect(client.state.user).toEqual(player)
+  })
+
+  it('goes back to guest when the session ends elsewhere, without losing the save', async () => {
+    const client = await synced()
+    api.signedIn = false
+    client.save({ level: 6 })
+    await settle()
+    expect(client.state).toEqual({ user: null, status: 'guest' })
+    expect(onDevice()).toEqual({ level: 6 })
+  })
+})
+
+describe('a conflict', () => {
+  it('describes both copies and touches neither, however long the player waits', async () => {
+    const client = await conflicted()
+    expect(client.conflict()).toEqual({
+      cloud: { detail: 'Level 9', savedAt: expect.any(Number), bytes: 11 },
+      local: { detail: 'Level 6', savedAt: expect.any(Number), bytes: 11 },
+    })
+    client.save({ level: 7 })
+    await settle()
+    expect([onDevice(), inCloud()]).toEqual([{ level: 7 }, { level: 9 }])
+    expect(client.conflict()!.local.detail).toBe('Level 7')
+  })
+
+  it('keeps the cloud save and hands it to the game', async () => {
+    const onCloudSave = vi.fn()
+    const client = await conflicted({ onCloudSave })
+    await client.resolveConflict('cloud')
+    expect(onCloudSave).toHaveBeenCalledExactlyOnceWith({ payload: { level: 9 }, schemaVersion: 1 })
+    expect([onDevice(), inCloud()]).toEqual([{ level: 9 }, { level: 9 }])
+    expect(client.state.status).toBe('synced')
+    expect(dialogs()).toHaveLength(0)
+  })
+
+  it('uploads the local save over the one the player was shown', async () => {
+    const client = await conflicted()
+    await client.resolveConflict('local')
+    expect([onDevice(), inCloud()]).toEqual([{ level: 6 }, { level: 6 }])
+    expect(client.state.status).toBe('synced')
+  })
+
+  it('asks again when the cloud moved while the player was choosing', async () => {
+    const client = await conflicted()
+    await api.store('fuhdev', { level: 10 })
+    await client.resolveConflict('local')
+    expect(client.state.status).toBe('conflict')
+    expect(client.conflict()!.cloud.detail).toBe('Level 10')
+    expect(inCloud()).toEqual({ level: 10 })
+  })
+
+  it('keeps the choice open when the connection drops during it', async () => {
+    const client = await conflicted()
+    api.online = false
+    await client.resolveConflict('local')
+    expect(client.state.status).toBe('offline')
+    api.online = true
+    await client.sync()
+    expect(client.state.status).toBe('conflict')
+    expect([onDevice(), inCloud()]).toEqual([{ level: 6 }, { level: 9 }])
+  })
+
+  it('stays quiet about a save the player put off, until that save changes', async () => {
+    const client = await conflicted()
+    client.keepLocal()
+    expect(dialogs()).toHaveLength(0)
+    client.destroy()
+
+    const again = open()
+    await again.loadSave()
+    expect(again.state.status).toBe('conflict')
+    expect(dialogs()).toHaveLength(0)
+    again.openConflict()
+    expect(dialogs()).toHaveLength(1)
+    again.destroy()
+
+    await api.store('fuhdev', { level: 11 })
+    await open().loadSave()
+    expect(dialogs()).toHaveLength(1)
+  })
+})
+
+describe('a client destroyed during a sync', () => {
+  it('asks the player nothing', async () => {
+    const client = await synced()
+    await api.store('fuhdev', { level: 9 })
+    client.save({ level: 6 })
+    const sync = client.sync()
+    client.destroy()
+    await sync
+    expect(dialogs()).toHaveLength(0)
+    expect([onDevice(), inCloud()]).toEqual([{ level: 6 }, { level: 9 }])
+  })
+
+  it('leaves a cloud save for the next one to pick up', async () => {
+    const onCloudSave = vi.fn()
+    const client = await synced({ onCloudSave })
+    await api.store('fuhdev', { level: 9 })
+    const sync = client.sync()
+    client.destroy()
+    await sync
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(onDevice()).toEqual({ level: 5 })
+  })
+})
+
+describe('what does not go up', () => {
+  it('holds back a save over 256 KB and resumes when it fits', async () => {
+    const client = await synced()
+    api.log.length = 0
+    client.save({ level: 6, replay: 'x'.repeat(256 * 1024) } as Save)
+    await settle()
+    expect(client.state.status).toBe('too-large')
+    expect(api.log).toEqual([])
+    client.save({ level: 7 })
+    await settle()
+    expect(client.state.status).toBe('synced')
+    expect(inCloud()).toEqual({ level: 7 })
+  })
+
+  it('leaves a save from a newer version of the game alone', async () => {
+    localStorage.setItem(KEY, '{"level":3}')
+    api.signedIn = true
+    await api.store('fuhdev', { stage: 1 }, 2)
+    const client = open()
+    expect(await client.loadSave()).toMatchObject({ payload: { level: 3 } })
+    client.save({ level: 4 })
+    await settle()
+    expect(client.state.status).toBe('newer')
+    expect(inCloud()).toEqual({ stage: 1 })
+  })
+
+  it('hands over an older version of the save for the game to migrate', async () => {
+    api.signedIn = true
+    await api.store('fuhdev', { level: 1 }, 1)
+    expect(await open({ schemaVersion: 3 }).loadSave()).toEqual({ payload: { level: 1 }, schemaVersion: 1 })
+  })
+})
+
+describe('recording play', () => {
+  it('counts sessions on this device for a guest', async () => {
+    const client = open()
+    await client.recordPlay({ label: 'Line 2 of 10', progress: 0.1 })
+    await client.recordPlay()
+    expect(readLocalPlay('fuhdev')).toEqual({
+      lastPlayedAt: Date.parse('2026-12-25T12:00:00Z'),
+      sessions: 2,
+      summary: { label: 'Line 2 of 10', progress: 0.1 },
+    })
+    expect(api.stats.size).toBe(0)
+  })
+
+  it('tells the cloud too once signed in', async () => {
+    api.signedIn = true
+    await open().recordPlay({ label: 'Line 3 of 10' })
+    expect(api.stats.get('fuhdev')).toMatchObject({ sessions: 1, summary: { label: 'Line 3 of 10' } })
+  })
+})
+
+describe('the account badge', () => {
+  const mount = (client: KslopClient<Save>) => {
+    const box = document.body.appendChild(document.createElement('div'))
+    const remove = client.mountAccountBadge(box)
+    const root = box.firstElementChild!.shadowRoot!
+    return { root, remove, box, button: (name: string) => [...root.querySelectorAll('button')].find((node) => node.textContent === name)! }
+  }
+
+  it('goes from guest to signed in and back', async () => {
+    api.signedIn = true
+    const client = open()
+    const { root, button } = mount(client)
+    expect(root.querySelector('.name')!.textContent).toBe('Sign in')
+    await settle()
+    expect(root.querySelector('.name')!.textContent).toBe('Player One')
+    root.querySelector<HTMLElement>('.badge')!.click()
+    expect(root.querySelector('.menu strong')!.textContent).toBe('Saved to the cloud')
+    button('Sign out').click()
+    await settle()
+    expect(root.querySelector('.name')!.textContent).toBe('Sign in')
+  })
+
+  it('shows a hostile name as text', async () => {
+    api = createFakeApi({ ...player, name: '<img src=x onerror=alert(1)>' })
+    api.signedIn = true
+    const { root } = mount(open())
+    await settle()
+    expect(root.querySelector('.name')!.textContent).toBe('<img src=x onerror=alert(1)>')
+    expect(root.querySelector('img')).toBeNull()
+  })
+
+  it('sends the player to sign in and back to this page', () => {
+    expect(open().signInUrl()).toBe(
+      'https://kslop-api.kaushrajesh.com/auth/google/start?return_to=https%3A%2F%2Fkaushrajesh.com%2Ffuhdev%2F',
+    )
+  })
+
+  it('leaves nothing behind when removed', () => {
+    const { remove, box } = mount(open())
+    expect(box.childElementCount).toBe(1)
+    remove()
+    expect(box.childElementCount).toBe(0)
+  })
+})
