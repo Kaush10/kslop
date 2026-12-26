@@ -49,7 +49,8 @@ button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .copy h3 { font-size: 13px; font-weight: 500; color: #a9b1b8; }
 .copy b { font-size: 15px; font-weight: 650; margin: 2px 0 6px; overflow-wrap: anywhere; }
 .copy small { font-size: 13px; color: #a9b1b8; font-variant-numeric: tabular-nums; margin-bottom: 14px; }
-.copy .key { margin-top: auto; padding-inline: 6px; }
+.copy .key { margin-top: auto; padding-inline: 4px; white-space: nowrap; }
+@media (max-width: 440px) { .dialog { padding: 16px; } .copy { padding: 12px 10px 10px; } }
 .dialog .later { margin-top: 8px; background: none; }
 .panel { animation: rise .18s cubic-bezier(.2, .8, .2, 1); }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
@@ -100,6 +101,7 @@ export function mountAccountBadge(
   const wrap = el('div', { className: 'wrap' }, badge)
   let menu: HTMLElement | undefined
   badge.setAttribute('aria-haspopup', 'true')
+  face.setAttribute('aria-hidden', 'true')
   root.append(wrap)
 
   const key = (label: string, action: () => void, main = false) =>
@@ -172,12 +174,19 @@ export function mountAccountBadge(
   }
 }
 
-const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${(bytes / 1024).toFixed(1)} KB`)
+const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)
 const when = (time: number | null) =>
-  time === null ? 'Time unknown' : new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  time === null
+    ? 'Time unknown'
+    : new Date(time).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
-/** Asks which copy to keep, over the game but without stopping it or taking its focus. */
-export function showConflict(client: Client): () => void {
+export interface ConflictDialog {
+  focus(): void
+  close(): void
+}
+
+/** Asks which copy to keep, over the game but without stopping it. It takes focus only when `focus` is called. */
+export function showConflict(client: Client): ConflictDialog {
   const { host, root } = shell()
   const { cloud, local } = client.conflict()!
 
@@ -187,7 +196,7 @@ export function showConflict(client: Client): () => void {
       { className: 'copy' },
       el('h3', { textContent: title }),
       el('b', { textContent: detail ?? size(bytes) }),
-      el('small', { textContent: detail ? `${when(savedAt)}, ${size(bytes)}` : when(savedAt) }),
+      el('small', { textContent: when(savedAt) }),
       el('button', { className: 'key', type: 'button', textContent: label, onclick: () => void client.resolveConflict(choice) }),
     )
 
@@ -215,5 +224,17 @@ export function showConflict(client: Client): () => void {
   // The top layer keeps it above a fullscreen game.
   host.popover = 'manual'
   host.showPopover()
-  return () => host.remove()
+
+  let before: Element | null = null
+  return {
+    focus() {
+      before ??= document.activeElement
+      root.querySelector('button')!.focus()
+    },
+    close() {
+      const focused = document.activeElement === host
+      host.remove()
+      if (focused && before instanceof HTMLElement) before.focus()
+    },
+  }
 }

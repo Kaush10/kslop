@@ -53,8 +53,8 @@ export async function listSaves(db: D1Database, userId: string): Promise<Respons
 
 export async function getSave(db: D1Database, userId: string, gameId: GameId): Promise<Response> {
   const row = await selectSave(db, userId, gameId).first<SaveRow>()
-  if (!row) throw new HttpError(404, { error: 'no_save' })
-  return json(toSave(row))
+  // Having no save yet is normal, and a 404 would put an error in every new player's console.
+  return row ? json(toSave(row)) : new Response(null, { status: 204 })
 }
 
 /**

@@ -67,7 +67,7 @@ describe('cloud saves', () => {
   it('deletes a save, and a game that still holds the old etag can save again', async () => {
     const etag = await etagOf(await put(player, 'nightline-90', { credits: 5 }))
     expect((await player.send('/api/saves/nightline-90', { method: 'DELETE' })).status).toBe(204)
-    expect((await player.send('/api/saves/nightline-90')).status).toBe(404)
+    expect((await player.send('/api/saves/nightline-90')).status).toBe(204)
     expect((await put(player, 'nightline-90', { credits: 6 }, etag)).status).toBe(200)
   })
 
@@ -76,7 +76,7 @@ describe('cloud saves', () => {
     vi.restoreAllMocks()
     await signIn(other, undefined, { sub: 'google-2' })
     await put(player, 'fuhdev', { aura: 1 })
-    expect((await other.send('/api/saves/fuhdev')).status).toBe(404)
+    expect((await other.send('/api/saves/fuhdev')).status).toBe(204)
     await other.send('/api/saves/fuhdev', { method: 'DELETE' })
     expect((await player.send('/api/saves/fuhdev')).status).toBe(200)
   })
@@ -89,7 +89,7 @@ describe('what a save may be', () => {
     const refused = await put(player, 'cyberworlds', 'x'.repeat(room + 1))
     expect(refused.status).toBe(413)
     expect(await refused.json()).toEqual({ error: 'too_large', limit: 262144 })
-    expect((await player.send('/api/saves/cyberworlds')).status).toBe(404)
+    expect((await player.send('/api/saves/cyberworlds')).status).toBe(204)
   })
 
   it.each([

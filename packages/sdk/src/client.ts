@@ -10,7 +10,7 @@ import {
   type User,
 } from './contract'
 import { read, readNote, type SyncNote, write, writeLocalPlay, writeNote } from './storage'
-import { type BadgeOptions, mountAccountBadge, showConflict } from './ui'
+import { type BadgeOptions, type ConflictDialog, mountAccountBadge, showConflict } from './ui'
 
 export const API_BASE = 'https://kslop-api.kaushrajesh.com'
 
@@ -91,7 +91,7 @@ export interface KslopClient<Save> {
   resolveConflict(choice: 'cloud' | 'local'): Promise<void>
   /** Leaves both copies alone and closes the dialog. The badge offers the choice again. */
   keepLocal(): void
-  /** Shows the dialog again while the copies are in conflict. */
+  /** Shows the dialog again while the copies are in conflict, and moves the keyboard into it. */
   openConflict(): void
   /** Call once per session, at its end or start. */
   recordPlay(summary?: PlaySummary): Promise<void>
@@ -122,15 +122,15 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   /** True once the page is reloading to pick up a cloud save. */
   let handedOver = false
   let firstCatchUp: Promise<void> | undefined
-  let closeDialog: (() => void) | undefined
+  let dialog: ConflictDialog | undefined
   const listeners = new Set<(state: KslopState) => void>()
 
   function set(next: Partial<KslopState>) {
     state = { ...state, ...next }
     if (state.status !== 'conflict') {
       cloud = null
-      closeDialog?.()
-      closeDialog = undefined
+      dialog?.close()
+      dialog = undefined
     }
     for (const listener of listeners) listener(state)
   }
@@ -221,7 +221,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (remote.etag === base()) return upload(text, remote.etag)
     cloud = remote
     set({ status: 'conflict' })
-    if (remote.etag !== note().deferred) client.openConflict()
+    if (remote.etag !== note().deferred && client.conflict()) dialog ??= showConflict(client)
   }
 
   function deliver(save: CloudSave): void {
@@ -246,7 +246,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       }
       if (state.status === 'conflict') return
       const response = await call(`/api/saves/${gameId}`)
-      await reconcile(response.status === 404 ? null : ((await response.json()) as CloudSave))
+      await reconcile(response.status === 204 ? null : ((await response.json()) as CloudSave))
     })
   }
 
@@ -333,11 +333,13 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     keepLocal() {
       if (!cloud) return
       writeNote(saveKey, { ...note(), deferred: cloud.etag })
-      closeDialog?.()
-      closeDialog = undefined
+      dialog?.close()
+      dialog = undefined
     },
     openConflict() {
-      if (client.conflict()) closeDialog ??= showConflict(client)
+      if (!client.conflict()) return
+      dialog ??= showConflict(client)
+      dialog.focus()
     },
     async recordPlay(summary) {
       writeLocalPlay(gameId, summary ?? null)
@@ -360,7 +362,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     },
     destroy() {
       clearTimeout(timer)
-      closeDialog?.()
+      dialog?.close()
       listeners.clear()
       removeEventListener('online', onOnline)
       document.removeEventListener('visibilitychange', onHidden)
