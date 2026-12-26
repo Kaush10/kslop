@@ -32,8 +32,17 @@ export const test = base.extend<{ page: Page }>({
   },
 })
 
-/** Browsers report these themselves. A 409 is how the API says two saves differ, and some tests cut the API off. */
-const EXPECTED = [/status of 409/, /status of 503/, /ERR_INTERNET_DISCONNECTED/, /WebKit encountered an internal error/]
+/**
+ * Browsers report these themselves. A 409 is how the API says two saves differ, and some tests cut the API off. WebKit
+ * calls the font unused when a busy machine is slow to draw the page.
+ */
+const EXPECTED = [
+  /status of 409/,
+  /status of 503/,
+  /ERR_INTERNET_DISCONNECTED/,
+  /WebKit encountered an internal error/,
+  /preloaded using link preload but not used within a few seconds/,
+]
 
 /** A name nobody else in the run has, so every test gets its own account. */
 export const newName = () => `player-${crypto.randomUUID().slice(0, 8)}`

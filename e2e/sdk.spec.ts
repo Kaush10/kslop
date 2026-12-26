@@ -96,6 +96,23 @@ test('saves made while signed in and offline go up when the connection returns',
   expect(await status(page)).toBe('synced')
 })
 
+test('leaving mid-game sends the last save and the session, and coming back finds nothing to ask', async ({ page }) => {
+  await open(page, newName())
+  await earn(page, 1)
+  await syncNow(page)
+  expect(await cloudCoins(page)).toEqual({ coins: 1 })
+  // Well inside the wait between uploads.
+  await earn(page, 2)
+  await page.goto(STORE)
+  await expect.poll(() => cloudCoins(page)).toEqual({ coins: 3 })
+  await expect(page.getByRole('list', { name: 'Library' }).getByRole('listitem').filter({ hasText: 'Wirt Dash' })).toContainText('3 coins')
+
+  await page.goto(GAME)
+  await expect(score(page)).toHaveText('3 coins')
+  await expect.poll(() => status(page)).toBe('synced')
+  await expect(chooser(page)).toHaveCount(0)
+})
+
 test('a conflict leaves the game running and changes nothing until the player chooses', async ({ page }, info) => {
   await moveApart(page)
   await expect(chooser(page)).toContainText('10 coins')
