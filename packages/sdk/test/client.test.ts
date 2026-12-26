@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createFakeApi } from '../src/fake-api'
-import { createKslopClient, type KslopClient, type KslopOptions, readLocalPlay } from '../src/kslop'
+import { createKslopClient, keyStorage, type KslopClient, type KslopOptions, readLocalPlay } from '../src/kslop'
 
 declare const setImmediate: (run: () => void) => void
 
@@ -21,6 +21,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   for (const client of clients) client.destroy()
+  Reflect.deleteProperty(document, 'visibilityState')
   vi.useRealTimers()
 })
 
@@ -31,7 +32,7 @@ function open(options: Partial<KslopOptions<Save>> = {}) {
     schemaVersion: 1,
     localStorageKey: KEY,
     fetch: api.fetch,
-    describeSave: ({ level }) => `Level ${level}`,
+    describeSave: ({ level }) => ({ label: `Level ${level}`, progress: level / 100 }),
     ...options,
   })
   clients.push(client)
@@ -56,6 +57,11 @@ const settle = async () => {
   await vi.advanceTimersByTimeAsync(5000)
   do await new Promise<void>((resolve) => setImmediate(resolve))
   while (hashing > 0)
+}
+/** Switches to another tab, or back. */
+const show = (state: DocumentVisibilityState) => {
+  Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
 }
 const dialogs = () => [...document.body.children].filter((node) => node.shadowRoot?.querySelector('[role=dialog]'))
 
@@ -373,23 +379,137 @@ describe('what does not go up', () => {
   })
 })
 
-describe('recording play', () => {
-  it('counts sessions on this device for a guest', async () => {
+describe('leaving the page', () => {
+  it('uploads what the game saved on the way out, once', async () => {
+    const client = await synced()
+    const onHidden = () => client.save({ level: 7 })
+    document.addEventListener('visibilitychange', onHidden, { once: true })
+    client.save({ level: 6 })
+    api.log.length = 0
+    show('hidden')
+    await settle()
+    expect(inCloud()).toEqual({ level: 7 })
+    expect(api.log.filter((line) => line.startsWith('PUT'))).toHaveLength(1)
+  })
+
+  it('records the session with where the player got to', async () => {
+    const client = await synced()
+    client.save({ level: 8 })
+    show('hidden')
+    await settle()
+    expect(readLocalPlay('fuhdev')).toMatchObject({ sessions: 1, summary: { label: 'Level 8', progress: 0.08 } })
+    expect(api.stats.get('fuhdev')).toMatchObject({ sessions: 1, summary: { label: 'Level 8', progress: 0.08 } })
+  })
+
+  it('keeps a guest’s sessions on this device, and counts none without play', async () => {
     const client = open()
-    await client.recordPlay({ label: 'Line 2 of 10', progress: 0.1 })
-    await client.recordPlay()
-    expect(readLocalPlay('fuhdev')).toEqual({
-      lastPlayedAt: Date.parse('2026-12-25T12:00:00Z'),
-      sessions: 2,
-      summary: { label: 'Line 2 of 10', progress: 0.1 },
-    })
+    await client.loadSave()
+    show('hidden')
+    expect(readLocalPlay('fuhdev')).toBeNull()
+    client.save({ level: 2 })
+    show('hidden')
+    show('visible')
+    show('hidden')
+    await settle()
+    expect(readLocalPlay('fuhdev')).toEqual({ lastPlayedAt: expect.any(Number), sessions: 1, summary: { label: 'Level 2', progress: 0.02 } })
     expect(api.stats.size).toBe(0)
   })
 
-  it('tells the cloud too once signed in', async () => {
+  it('knows its own upload again when the page closed before hearing that it arrived', async () => {
+    let cut = false
+    const client = await synced({
+      fetch: async (input, init) => {
+        const response = await api.fetch(input, init)
+        return cut ? new Promise(() => {}) : response
+      },
+    })
+    cut = true
+    client.save({ level: 6 })
+    await settle()
+    expect(inCloud()).toEqual({ level: 6 })
+    client.save({ level: 7 })
+    client.destroy()
+
+    const back = open()
+    expect(await back.loadSave()).toMatchObject({ payload: { level: 7 } })
+    expect(back.state.status).toBe('synced')
+    expect(inCloud()).toEqual({ level: 7 })
+  })
+})
+
+describe('coming back to a tab left open', () => {
+  it('swaps in what another device saved meanwhile, without asking', async () => {
+    const onCloudSave = vi.fn()
+    await synced({ onCloudSave })
+    show('hidden')
+    await api.store('fuhdev', { level: 12 })
+    show('visible')
+    await settle()
+    expect(onCloudSave).toHaveBeenCalledExactlyOnceWith({ payload: { level: 12 }, schemaVersion: 1 })
+    expect(onDevice()).toEqual({ level: 12 })
+    expect(dialogs()).toHaveLength(0)
+  })
+
+  it('asks the API nothing for a guest', async () => {
+    await open().loadSave()
+    api.log.length = 0
+    show('hidden')
+    show('visible')
+    await settle()
+    expect(api.log).toEqual([])
+  })
+})
+
+describe('a game with its own storage', () => {
+  it('sends only what the game reads out, and gets cloud saves back through it', async () => {
+    let state = { level: 3, volume: 0.4 }
+    const storage = { read: () => ({ level: state.level }), write: ({ level }: Save) => void (state = { ...state, level }) }
     api.signedIn = true
-    await open().recordPlay({ label: 'Line 3 of 10' })
-    expect(api.stats.get('fuhdev')).toMatchObject({ sessions: 1, summary: { label: 'Line 3 of 10' } })
+    const client = open({ storage })
+    await client.loadSave()
+    expect(inCloud()).toEqual({ level: 3 })
+    state.level = 4
+    client.changed()
+    await settle()
+    expect(inCloud()).toEqual({ level: 4 })
+    await api.store('fuhdev', { level: 9 })
+    await client.sync()
+    expect(state).toEqual({ level: 9, volume: 0.4 })
+  })
+
+  it('gathers a save kept under several keys, and clears the ones the cloud save lacks', async () => {
+    localStorage.setItem('ride.1', '{"level":3}')
+    localStorage.setItem('ride.2', '{"level":8}')
+    localStorage.setItem('ride.3', '{"half a save')
+    api.signedIn = true
+    const client = createKslopClient({ gameId: 'fuhdev', schemaVersion: 1, fetch: api.fetch, storage: keyStorage(['ride.1', 'ride.2', 'ride.3']), onCloudSave() {} })
+    clients.push(client as never)
+    await client.loadSave()
+    expect(inCloud()).toEqual({ 'ride.1': { level: 3 }, 'ride.2': { level: 8 } })
+    await api.store('fuhdev', { 'ride.1': { level: 5 } })
+    await client.sync()
+    expect([1, 2, 3].map((n) => localStorage.getItem(`ride.${n}`))).toEqual(['{"level":5}', null, null])
+  })
+
+  it('combines two copies without asking when the game can', async () => {
+    let best: Record<string, number> = { a: 40, b: 70 }
+    const storage = {
+      read: () => best,
+      write(cloud: Record<string, number>) {
+        for (const [track, time] of Object.entries(cloud)) best = { ...best, [track]: Math.min(time, best[track] ?? Infinity) }
+      },
+    }
+    api.signedIn = true
+    await api.store('fuhdev', { a: 50, b: 60, c: 30 })
+    const onCloudSave = vi.fn()
+    const client = createKslopClient({ gameId: 'fuhdev', schemaVersion: 1, fetch: api.fetch, storage, combines: true, onCloudSave })
+    clients.push(client as never)
+    await client.sync()
+    expect(best).toEqual({ a: 40, b: 60, c: 30 })
+    expect(inCloud()).toEqual({ a: 40, b: 60, c: 30 })
+    expect(client.state.status).toBe('synced')
+    expect(onCloudSave).toHaveBeenCalledOnce()
+    expect(dialogs()).toHaveLength(0)
   })
 })
 
@@ -400,6 +520,18 @@ describe('the account badge', () => {
     const root = box.firstElementChild!.shadowRoot!
     return { root, remove, box, button: (name: string) => [...root.querySelectorAll('button')].find((node) => node.textContent === name)! }
   }
+
+  it('works in a game that cancels every touch and key it does not know', async () => {
+    const cancel = (event: Event) => event.preventDefault()
+    const types = ['touchstart', 'touchend', 'keydown']
+    for (const type of types) document.addEventListener(type, cancel, { passive: false })
+    const { root } = mount(open())
+    const reached = types.map((type) =>
+      root.querySelector('.badge')!.dispatchEvent(new Event(type, { bubbles: true, cancelable: true, composed: true })),
+    )
+    for (const type of types) document.removeEventListener(type, cancel)
+    expect(reached).toEqual([true, true, true])
+  })
 
   it('goes from guest to signed in and back', async () => {
     api.signedIn = true
@@ -422,6 +554,19 @@ describe('the account badge', () => {
     await settle()
     expect(root.querySelector('.name')!.textContent).toBe('<img src=x onerror=alert(1)>')
     expect(root.querySelector('img')).toBeNull()
+  })
+
+  it('stays out of sight until there is an API to sign in to', async () => {
+    api.online = false
+    const { box } = mount(open())
+    const host = box.firstElementChild as HTMLElement
+    expect(host.hidden).toBe(true)
+    await settle()
+    expect(host.hidden).toBe(true)
+    api.online = true
+    dispatchEvent(new Event('online'))
+    await settle()
+    expect(host.hidden).toBe(false)
   })
 
   it('sends the player to sign in and back to this page', () => {

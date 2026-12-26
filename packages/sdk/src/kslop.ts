@@ -9,5 +9,5 @@ export {
   type SyncStatus,
 } from './client'
 export type * from './contract'
-export { readLocalPlay } from './storage'
+export { keyStorage, readLocalPlay, type SaveStorage } from './storage'
 export type { BadgeOptions } from './ui'

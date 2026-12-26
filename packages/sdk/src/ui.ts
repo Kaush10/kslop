@@ -8,23 +8,29 @@ type Client = Pick<
 export interface BadgeOptions {
   /** The colour of the main button. */
   accent?: string
-  /** Shows the picture or icon alone. */
+  /** Shows the picture or icon alone, as it always does on a phone held upright. */
   compact?: boolean
   /** Which edge of the badge its menu lines up with. */
   align?: 'left' | 'right'
 }
 
+const alone = (badge: string) => `
+${badge} { width: 44px; padding: 0; justify-content: center; }
+${badge} .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }`
+
 const CSS = `
 :host { all: initial; --accent: #eceff1; font: 500 14px/1.4 Archivo, system-ui, sans-serif; color: #eceff1; -webkit-font-smoothing: antialiased; }
+:host([hidden]) { display: none; }
 :host([popover]) { position: fixed; inset: auto max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) auto; width: min(420px, 100vw - 32px); overflow: visible; }
 * { box-sizing: border-box; margin: 0; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .badge { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px 0 8px; background: #14171aeb; border: 1px solid #ffffff24; border-radius: 6px; font-weight: 600; white-space: nowrap; }
-.badge.compact { width: 44px; padding: 0; justify-content: center; }
-.badge.compact .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+${alone('.badge.compact')}
+@media (max-width: 480px) { ${alone('.badge')} }
 .face { position: relative; flex: none; width: 28px; height: 28px; }
 .face > :first-child { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 4px; background: #2a2f34; object-fit: cover; font-weight: 700; font-size: 13px; }
+.face > .anyone { background: radial-gradient(circle at 50% 37%, #c3cad0 5px, #0000 5.5px), radial-gradient(circle at 50% 100%, #c3cad0 10px, #0000 10.5px), #2a2f34; }
 .led { position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: #8b949c; border: 2px solid #14171a; }
 .led[data-status=synced] { background: #57d68d; }
 .led[data-status=syncing] { background: #57d68d; animation: pulse 1s ease-in-out infinite alternate; }
@@ -68,11 +74,14 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node
 }
 
-/** A shadow root the game's styles cannot reach, and whose key presses the game does not hear. */
+/** What a game listens for on the whole page. Some cancel every touch that is not on a button of their own. */
+const INPUT = ['keydown', 'keyup', 'pointerdown', 'touchstart', 'touchmove', 'touchend', 'click'] as const
+
+/** A shadow root the game's styles cannot reach, and whose keys and touches the game does not hear. */
 function shell(accent?: string): { host: HTMLElement; root: ShadowRoot } {
   const host = el('div')
   if (accent) host.style.setProperty('--accent', accent)
-  for (const type of ['keydown', 'keyup', 'pointerdown', 'click'] as const) host.addEventListener(type, (event) => event.stopPropagation())
+  for (const type of INPUT) host.addEventListener(type, (event) => event.stopPropagation(), { passive: true })
   const root = host.attachShadow({ mode: 'open' })
   root.append(el('style', { textContent: CSS }))
   return { host, root }
@@ -144,9 +153,13 @@ export function mountAccountBadge(
 
   function draw() {
     const { status, user } = client.state
+    // With no answer from the API there is nothing to sign in to.
+    host.hidden = !user && status === 'offline'
     const picture = user?.avatarUrl
       ? el('img', { src: user.avatarUrl, alt: '', referrerPolicy: 'no-referrer' })
-      : el('span', { textContent: user ? user.name.slice(0, 1).toUpperCase() : '?' })
+      : user
+        ? el('span', { textContent: user.name.slice(0, 1).toUpperCase() })
+        : el('span', { className: 'anyone' })
     led.dataset.status = status
     face.replaceChildren(picture, led)
     name.textContent = user ? user.name : 'Sign in'
