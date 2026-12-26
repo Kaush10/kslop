@@ -4,31 +4,16 @@
   "description": "Cloud saves and sign-in for games on kaushrajesh.com",
   "type": "module",
   "sideEffects": false,
-  "files": [
-    "dist"
-  ],
+  "files": ["dist"],
   "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "default": "./src/index.ts"
-    },
-    "./contract": {
-      "types": "./src/contract.ts",
-      "default": "./src/contract.ts"
-    }
-  },
-  "publishConfig": {
-    "exports": {
-      ".": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/kslop.js"
-      }
-    }
+    ".": "./src/kslop.ts",
+    "./contract": "./src/contract.ts",
+    "./fake-api": "./src/fake-api.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "vite build"
+    "build": "vite build && tsc -p tsconfig.build.json"
   },
   "devDependencies": {
     "jsdom": "^31.3.0",

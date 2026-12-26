@@ -1,6 +1,7 @@
 import {
   type CloudSave,
   type ConflictBody,
+  etagOf,
   GAME_IDS,
   type GameId,
   type GameRecord,
@@ -9,7 +10,6 @@ import {
   type PlaySummary,
   type SaveInfo,
 } from 'kslop/contract'
-import { sha256 } from './crypto'
 import { HttpError, json, readJson } from './http'
 
 export function parseGameId(raw: string): GameId {
@@ -67,7 +67,7 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
   if (payload === undefined) throw new HttpError(400, { error: 'missing_payload' })
 
   const payloadJson = JSON.stringify(payload)
-  const etag = await sha256(`${schemaVersion}\n${payloadJson}`)
+  const etag = await etagOf(schemaVersion as number, payloadJson)
   const seen = request.headers.get('If-Match')?.replaceAll('"', '') ?? null
   const [written, stored] = await db.batch([
     db
