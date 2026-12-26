@@ -14,7 +14,7 @@ ALLOWED_ORIGINS = "https://kaushrajesh.com"
 [[d1_databases]]
 binding = "DB"
 database_name = "kslop"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "64c19ae0-8c91-4f96-b486-15e902e0a0da"
 migrations_dir = "migrations"
 
 [observability]
