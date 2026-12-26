@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
     "build:e2e": "vite build --mode development --outDir dist-e2e --logLevel warn && mkdir dist-e2e/a-game && cp ../e2e/game.html dist-e2e/a-game/index.html && cp ../packages/sdk/dist/kslop.js dist-e2e/a-game"
   },
   "dependencies": {

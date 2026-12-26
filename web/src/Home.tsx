@@ -99,7 +99,7 @@ export function Home({ game, onSelect, standings }: Props) {
                   )}
                 </span>
                 <strong>{other.name}</strong>
-                <Light standing={standing} />
+                <Light standing={other.locked ? { light: 'off', status: other.locked } : standing} />
               </Link>
               {/* The keyboard reaches the same thing through the big PLAY. */}
               <Play game={other} tabIndex={-1} />

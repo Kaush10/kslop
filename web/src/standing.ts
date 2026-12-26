@@ -1,4 +1,4 @@
-import { type GameId, type GameRecord, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
+import { type GameId, type GameRecord, keyStorage, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
 import type { Account } from './account'
 import { type Game, GAMES } from './catalog'
 
@@ -11,10 +11,9 @@ export interface DeviceSave {
 
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
-    const text = localStorage.getItem(game.saveKey)
-    if (text === null) return null
-    const save: unknown = JSON.parse(text)
+    const save: unknown = typeof game.saveKey === 'string' ? JSON.parse(localStorage.getItem(game.saveKey) ?? 'null') : keyStorage(game.saveKey).read()
     if (typeof save !== 'object' || save === null) return null
+    const text = JSON.stringify(save)
     return { text, bytes: new TextEncoder().encode(text).length, progress: game.progress(save as Record<string, unknown>) }
   } catch {
     return null

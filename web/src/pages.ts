@@ -33,7 +33,7 @@ export const PAGES: Page[] = [
   {
     path: '',
     title: 'kslop',
-    description: 'Four games that run in your browser. Sign in to carry your saves between devices.',
+    description: 'Games that run in your browser. Sign in to carry your saves between devices.',
     image: 'art/nightline-90-hero-1200.webp',
   },
   ...Object.entries(BLURBS).map(([id, { name, line }]) => ({

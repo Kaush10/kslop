@@ -37,7 +37,7 @@
         schemaVersion: 1,
         apiBase: 'http://localhost:8787',
         localStorageKey: 'tiny-game',
-        describeSave: ({ coins }) => `${coins} coins`,
+        describeSave: ({ coins }) => ({ label: `${coins} coins` }),
       })
       const loaded = await kslop.loadSave()
       let coins = loaded?.payload.coins ?? 0

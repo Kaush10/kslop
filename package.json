@@ -8,6 +8,7 @@
     "typecheck": "npm run typecheck --workspaces && tsc -p e2e",
     "test": "npm test --workspaces --if-present",
     "build": "npm run build -w kslop && npm run build -w web",
+    "preview": "npm run build && npm run preview -w web",
     "e2e": "npm run build -w kslop && playwright test"
   },
   "devDependencies": {

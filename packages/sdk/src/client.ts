@@ -9,7 +9,7 @@ import {
   type Session,
   type User,
 } from './contract'
-import { read, readNote, type SyncNote, write, writeLocalPlay, writeNote } from './storage'
+import { readJson, readNote, type SaveStorage, type SyncNote, write, writeLocalPlay, writeNote } from './storage'
 import { type BadgeOptions, type ConflictDialog, mountAccountBadge, showConflict } from './ui'
 
 export const API_BASE = 'https://kslop-api.kaushrajesh.com'
@@ -28,8 +28,15 @@ export interface KslopOptions<Save> {
   apiBase?: string
   /** Where the game already keeps its save. The SDK writes the same plain JSON there. */
   localStorageKey?: string
-  /** A few words about a save, such as "Level 12, 45,000 credits", so a player can tell two copies apart. */
-  describeSave?: (save: Save) => string
+  /**
+   * For a game whose save is not simply one key, such as one with settings in it that belong to this device. The game
+   * goes on writing its own storage, and calls `changed` when it has.
+   */
+  storage?: SaveStorage<Save>
+  /** Set it when `storage.write` adds to what is here and never takes away, as best times can. The player is then never asked to choose. */
+  combines?: boolean
+  /** Where the player stands. It tells two copies apart in a conflict, and is what the storefront shows. */
+  describeSave?: (save: Save) => PlaySummary
   /** Called when a cloud save has replaced the one on this device during play. Reloads the page if left out. */
   onCloudSave?: (loaded: LoadedSave<Save>) => void
   /** Local work can point this at the mock sign-in. */
@@ -48,7 +55,7 @@ export type SyncStatus =
   | 'guest'
   | 'syncing'
   | 'synced'
-  /** The API could not be reached. Saves stay on this device and go up later. */
+  /** The API has not answered yet, or could not be reached. Saves stay on this device and go up later. */
   | 'offline'
   /** Both copies changed. Nothing is uploaded until the player chooses. */
   | 'conflict'
@@ -83,6 +90,8 @@ export interface KslopClient<Save> {
   loadSave(): Promise<LoadedSave<Save> | null>
   /** Writes to this device before it returns. The upload follows on its own. */
   save(payload: Save): void
+  /** Says that the game has written its own storage. The upload follows on its own. */
+  changed(): void
   /** Uploads or downloads whatever is outstanding now. */
   sync(): Promise<void>
   /** Both copies while they are in conflict, otherwise null. */
@@ -93,8 +102,6 @@ export interface KslopClient<Save> {
   keepLocal(): void
   /** Shows the dialog again while the copies are in conflict, and moves the keyboard into it. */
   openConflict(): void
-  /** Call once per session, at its end or start. */
-  recordPlay(summary?: PlaySummary): Promise<void>
   /** Returns a function that removes it. */
   mountAccountBadge(container: HTMLElement, options?: BadgeOptions): () => void
   /** Stops timers and listeners and closes the conflict dialog. A sync under way no longer touches the page. */
@@ -108,14 +115,20 @@ const bytesOf = (text: string) => new TextEncoder().encode(text).length
 export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): KslopClient<Save> {
   const { gameId, schemaVersion, apiBase = API_BASE, describeSave, signInPath = '/auth/google/start' } = options
   const saveKey = options.localStorageKey ?? `kslop.save.${gameId}`
+  const storage: SaveStorage<Save> = options.storage ?? {
+    read: () => readJson(saveKey) as Save | null,
+    write: (save) => write(saveKey, JSON.stringify(save)),
+  }
   const send = options.fetch ?? ((input, init) => fetch(input, init))
 
-  let state: KslopState = { user: null, status: 'guest' }
+  let state: KslopState = { user: null, status: 'offline' }
   let cloud: CloudSave | null = null
   /** The text last known to match the cloud, to skip uploads that would change nothing. */
   let settled: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let lastTry = -PUSH_GAP
+  /** Whether the game has saved since the last session was recorded. */
+  let played = false
   let queue = Promise.resolve()
   /** True while loadSave waits, when it will return the save itself. */
   let loading = false
@@ -136,7 +149,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     for (const listener of listeners) listener(state)
   }
 
-  const blankNote = (): SyncNote => ({ userId: null, etag: null, deferred: null, savedAt: null, schemaVersion })
+  const blankNote = (): SyncNote => ({ userId: null, etag: null, sent: null, deferred: null, savedAt: null, schemaVersion })
   const note = () => readNote(saveKey) ?? blankNote()
   /** The etag this device last shared with the signed-in player's cloud save. */
   const base = () => {
@@ -148,14 +161,10 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     writeNote(saveKey, { ...note(), userId: state.user!.id, etag })
   }
 
-  /** This device's save as compact JSON, or null when there is none or another program has damaged it. */
+  /** This device's save as compact JSON, or null when there is none. */
   function localText(): string | null {
-    try {
-      const raw = read(saveKey)
-      return raw === null ? null : JSON.stringify(JSON.parse(raw))
-    } catch {
-      return null
-    }
+    const save = storage.read()
+    return save === null ? null : JSON.stringify(save)
   }
 
   async function call(path: string, init: RequestInit = {}): Promise<Response> {
@@ -183,6 +192,8 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (bytesOf(body) > MAX_SAVE_BYTES) return set({ status: 'too-large' })
     lastTry = performance.now()
     set({ status: 'syncing' })
+    // Noted before the answer, which may come after the page has closed.
+    void etagOf(note().schemaVersion, text).then((sent) => writeNote(saveKey, { ...note(), sent }))
     const response = await call(`/api/saves/${gameId}`, {
       method: 'PUT',
       body,
@@ -197,10 +208,9 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
 
   /** Puts a cloud save on this device. */
   function adopt(save: CloudSave): void {
-    const text = JSON.stringify(save.payload)
-    write(saveKey, text)
+    storage.write(save.payload as Save)
     writeNote(saveKey, { ...note(), savedAt: save.updatedAt, schemaVersion: save.schemaVersion })
-    agree(save.etag, text)
+    agree(save.etag, JSON.stringify(save.payload))
     set({ status: 'synced' })
   }
 
@@ -220,7 +230,11 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       return set({ status: 'synced' })
     }
     if (local === base()) return deliver(remote)
-    if (remote.etag === base()) return upload(text, remote.etag)
+    if (remote.etag === base() || remote.etag === note().sent) return upload(text, remote.etag)
+    if (options.combines) {
+      deliver(remote)
+      return upload(localText()!, remote.etag)
+    }
     cloud = remote
     set({ status: 'conflict' })
     if (remote.etag !== note().deferred && client.conflict()) dialog ??= showConflict(client)
@@ -263,17 +277,40 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     })
   }
 
-  const ready = () => (firstCatchUp ??= catchUp())
+  async function recordPlay(): Promise<void> {
+    const save = storage.read()
+    const summary = save === null ? null : (describeSave?.(save) ?? null)
+    writeLocalPlay(gameId, summary)
+    if (!state.user) return
+    try {
+      await call(`/api/stats/${gameId}`, {
+        method: 'POST',
+        body: JSON.stringify({ summary }),
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    } catch {
+      // The session still counts on this device.
+    }
+  }
 
   const onOnline = () => void catchUp()
-  const onHidden = () => {
-    if (document.visibilityState === 'hidden' && timer) void pushNow()
+  const onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      // Another device may have been playing meanwhile.
+      if (state.user) void catchUp()
+      return
+    }
+    if (timer) void pushNow()
+    if (played) void recordPlay()
+    played = false
   }
   addEventListener('online', onOnline)
-  document.addEventListener('visibilitychange', onHidden)
+  // On the window, to run after a game that saves on the way out from its own listener on the document.
+  addEventListener('visibilitychange', onVisibility)
 
   const copy = (payload: Save, savedAt: number | null, text: string): SaveCopy => ({
-    detail: describeSave?.(payload) ?? null,
+    detail: describeSave?.(payload).label ?? null,
     savedAt,
     bytes: bytesOf(text),
   })
@@ -291,7 +328,8 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       return state.user ? { authenticated: true, user: state.user } : { authenticated: false }
     },
     signInUrl: (returnTo = location.href) => `${apiBase}${signInPath}?return_to=${encodeURIComponent(returnTo)}`,
-    openSignIn: (returnTo) => location.assign(client.signInUrl(returnTo)),
+    // Google refuses to open inside a frame, such as the demo on a project page.
+    openSignIn: (returnTo) => window.top!.location.assign(client.signInUrl(returnTo)),
     async signOut() {
       if (timer) await pushNow()
       try {
@@ -306,12 +344,16 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       loading = true
       await Promise.race([catchUp(), new Promise((resolve) => setTimeout(resolve, LOAD_WAIT))])
       loading = false
-      const text = localText()
-      return text === null ? null : { payload: JSON.parse(text) as Save, schemaVersion: note().schemaVersion }
+      const payload = storage.read()
+      return payload === null ? null : { payload, schemaVersion: note().schemaVersion }
     },
     save(payload) {
       if (handedOver) return
-      write(saveKey, JSON.stringify(payload))
+      storage.write(payload)
+      client.changed()
+    },
+    changed() {
+      played = true
       writeNote(saveKey, { ...note(), savedAt: Date.now(), schemaVersion })
       if (state.status === 'guest' || state.status === 'conflict') return
       timer ??= setTimeout(() => void client.sync(), Math.max(0, lastTry + PUSH_GAP - performance.now()))
@@ -343,23 +385,8 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       dialog ??= showConflict(client)
       dialog.focus()
     },
-    async recordPlay(summary) {
-      writeLocalPlay(gameId, summary ?? null)
-      await ready()
-      if (!state.user) return
-      try {
-        await call(`/api/stats/${gameId}`, {
-          method: 'POST',
-          body: JSON.stringify({ summary }),
-          keepalive: true,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      } catch {
-        // The session still counts on this device.
-      }
-    },
     mountAccountBadge(container, badge) {
-      void ready()
+      firstCatchUp ??= catchUp()
       return mountAccountBadge(client, container, badge)
     },
     destroy() {
@@ -368,7 +395,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       dialog?.close()
       listeners.clear()
       removeEventListener('online', onOnline)
-      document.removeEventListener('visibilitychange', onHidden)
+      removeEventListener('visibilitychange', onVisibility)
     },
   }
   return client

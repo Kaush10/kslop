@@ -129,7 +129,9 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
 
   const empty =
     side === 'device'
-      ? `Play ${game.name} in this browser and its save appears here.`
+      ? game.locked
+        ? `There is no ${game.name} save in this browser.`
+        : `Play ${game.name} in this browser and its save appears here.`
       : account.status === 'signed-in'
         ? 'Nothing here yet. The save goes up by itself once you play signed in.'
         : 'Sign in to see your cloud save.'
@@ -188,7 +190,7 @@ function ConfirmDelete({ ref, game, side, hasOther }: { ref: RefObject<HTMLDialo
     try {
       if (side === 'cloud') await deleteSave(game.id)
       else {
-        localStorage.removeItem(game.saveKey)
+        for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
         await refresh()
       }
       ref.current!.close()

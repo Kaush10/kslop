@@ -92,12 +92,40 @@ test('a mouse passing over the shelf changes nothing, and one that rests on a ca
 
 test('PLAY remembers the game for next time', async ({ page }) => {
   await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
-  await page.goto(`${STORE}games/cyberworlds/`)
-  await page.getByRole('link', { name: 'Play Cyberworlds' }).click()
-  await expect(page).toHaveURL('https://kaushrajesh.com/cyberworlds/')
+  await page.goto(`${STORE}games/wirt-dash/`)
+  await page.getByRole('link', { name: 'Play Wirt Dash' }).click()
+  await expect(page).toHaveURL('https://kaushrajesh.com/wirt-dash/')
   await page.goto(STORE)
-  await expect(spotlight(page, 'Cyberworlds')).toBeVisible()
-  await expect(card(page, 'Cyberworlds')).toContainText('No save yet')
+  await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
+  await expect(card(page, 'Wirt Dash')).toContainText('No save yet')
+})
+
+test('Cyberworlds is locked, says why, and links nowhere', async ({ page }) => {
+  await page.goto(STORE)
+  await expect(card(page, 'Cyberworlds')).toContainText('Rebuilding in UE5')
+  await page.goto(`${STORE}games/cyberworlds/`)
+  const locked = page.getByRole('button', { name: 'Cyberworlds is locked. Rebuilding in UE5' })
+  await expect(locked).toHaveText('Rebuilding in UE5')
+  await locked.click({ force: true })
+  await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+  await expect(page.getByRole('heading', { name: 'Controls' })).toHaveCount(0)
+  expect(await page.locator('a[href*="kaushrajesh.com/cyberworlds"]').count()).toBe(0)
+})
+
+test('all three rides in Fuh You Dev Tycoon are one save', async ({ page }) => {
+  await page.goto(STORE)
+  await page.evaluate(() => {
+    localStorage.setItem('fuhdev.ride.v1', JSON.stringify({ route: 1 }))
+    localStorage.setItem('fuhdev.ride.v1.2', JSON.stringify({ route: 5 }))
+    localStorage.setItem('fuhdev.slot', '1')
+  })
+  await page.goto(`${STORE}saves/#fuhdev`)
+  await expect(page.getByRole('tab', { name: /This device/ })).toContainText('Line 6 of 10')
+  await expect(page.getByRole('tabpanel')).toContainText('fuhdev.ride.v1.2')
+  await page.getByRole('button', { name: 'Delete from this device' }).click()
+  await page.getByRole('button', { name: 'Delete save' }).click()
+  await expect(page.getByRole('tab', { name: /This device/ })).toContainText('No save')
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('fuhdev')))).toEqual([])
 })
 
 test('signing in and out from the saves page', async ({ page }) => {
@@ -156,6 +184,8 @@ test('a save can be read, exported and deleted, with the consequences spelled ou
 
 test('the preview shows a real conflict without touching real saves', async ({ page }) => {
   await page.goto(`${STORE}saves/`)
+  // The account panel above the buttons grows once the check is done.
+  await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
   await page.getByRole('button', { name: 'Win on both at once' }).click()
   const chooser = page.getByRole('dialog', { name: 'Which save do you want to keep?' })
   await expect(chooser).toContainText('17 of 48 stars')

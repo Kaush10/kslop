@@ -224,6 +224,16 @@ kbd {
   letter-spacing: 0.02em;
 }
 
+/* Still a stop for the arrow keys, but there is nothing behind it. */
+.key.play.locked {
+  background: var(--plate);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--slate);
+  translate: none;
+  filter: none;
+  cursor: default;
+}
+
 .key.google {
   background: #fff;
   color: #1f1f1f;
