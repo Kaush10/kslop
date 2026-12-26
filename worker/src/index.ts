@@ -1,0 +1,81 @@
+import { findUser, finishGoogle, getSession, logout, startGoogle, startMock } from './auth'
+import { type Config, type Env, readConfig } from './config'
+import { HttpError, json } from './http'
+import { deleteSave, getSave, listSaves, parseGameId, postStats, putSave } from './saves'
+
+async function route(request: Request, config: Config): Promise<Response> {
+  const url = new URL(request.url)
+  switch (`${request.method} ${url.pathname}`) {
+    case 'GET /auth/google/start':
+      return startGoogle(url, config)
+    case 'GET /auth/google/callback':
+      return finishGoogle(request, url, config)
+    case 'GET /auth/mock/start':
+      return startMock(url, config)
+    case 'GET /auth/session':
+      return getSession(request, config)
+    case 'POST /auth/logout':
+      return logout(request, config)
+  }
+
+  const [, kind, rawId] = url.pathname.match(/^\/api\/(saves|stats)(?:\/([^/]+))?$/) ?? []
+  if (!kind) throw new HttpError(404, { error: 'not_found' })
+  const user = await findUser(request, config)
+  if (!user) throw new HttpError(401, { error: 'signed_out' })
+  const { DB } = config
+  if (rawId === undefined) {
+    if (kind === 'saves' && request.method === 'GET') return listSaves(DB, user.id)
+    throw new HttpError(404, { error: 'not_found' })
+  }
+  const gameId = parseGameId(rawId)
+  switch (`${request.method} ${kind}`) {
+    case 'GET saves':
+      return getSave(DB, user.id, gameId)
+    case 'PUT saves':
+      return putSave(request, DB, user.id, gameId)
+    case 'DELETE saves':
+      return deleteSave(DB, user.id, gameId)
+    case 'POST stats':
+      return postStats(request, DB, user.id, gameId)
+  }
+  throw new HttpError(405, { error: 'method_not_allowed' })
+}
+
+/** Page loads carry no Origin. A script's does, and has to be ours, and so does every request that changes something. */
+function checkOrigin(request: Request, config: Config): string | null {
+  const origin = request.headers.get('Origin')
+  const allowed = origin === null ? request.method === 'GET' : config.allowedOrigins.includes(origin)
+  if (!allowed) throw new HttpError(403, { error: 'bad_origin' })
+  return origin
+}
+
+async function respond(request: Request, env: Env): Promise<Response> {
+  let origin: string | null = null
+  let response: Response
+  try {
+    const config = readConfig(env)
+    origin = checkOrigin(request, config)
+    response = request.method === 'OPTIONS' ? new Response(null, { status: 204 }) : await route(request, config)
+  } catch (error) {
+    if (error instanceof HttpError) response = json(error.body, error.status)
+    else {
+      console.error(error)
+      response = json({ error: 'internal' }, 500)
+    }
+  }
+  const { headers } = response
+  headers.set('X-Content-Type-Options', 'nosniff')
+  headers.append('Vary', 'Origin')
+  if (origin) {
+    headers.set('Access-Control-Allow-Origin', origin)
+    headers.set('Access-Control-Allow-Credentials', 'true')
+    if (request.method === 'OPTIONS') {
+      headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE')
+      headers.set('Access-Control-Allow-Headers', 'Content-Type, If-Match')
+      headers.set('Access-Control-Max-Age', '7200')
+    }
+  }
+  return response
+}
+
+export default { fetch: respond } satisfies ExportedHandler<Env>

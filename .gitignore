@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.tgz
+test-results/
+playwright-report/
+.audit/
+.DS_Store

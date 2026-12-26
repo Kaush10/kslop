@@ -1,0 +1,7 @@
+# Copy to worker/.dev.vars for local work. Git ignores that file.
+API_ORIGIN=http://localhost:8787
+ALLOWED_ORIGINS=http://localhost:5173,http://localhost:4173
+SESSION_SECRET=local-development-only
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+DEV_ALLOW_MOCK_AUTH=1
