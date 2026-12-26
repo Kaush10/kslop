@@ -20,7 +20,7 @@ function start(onCloudStars: (stars: number) => void) {
     schemaVersion: 1,
     localStorageKey: 'kslop.preview',
     fetch: api.fetch,
-    describeSave: ({ stars }) => label(stars),
+    describeSave: ({ stars }) => ({ label: label(stars) }),
     onCloudSave: ({ payload }) => onCloudStars(payload.stars),
   })
   const signIn = async () => {

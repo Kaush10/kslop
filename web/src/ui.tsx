@@ -1,4 +1,4 @@
-import type { AnchorHTMLAttributes, CSSProperties, ReactNode } from 'react'
+import type { AnchorHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { type Game, art } from './catalog'
 import { navigate } from './router'
 import { noteLaunch, type Standing } from './standing'
@@ -9,6 +9,7 @@ const ICONS = {
   saves: <path d="M4 3h9l3 3v11H4zM7 3v4h5V3M7 12h6M7 14.5h6" />,
   support: <path d="M10 16.5S3.5 12.7 3.5 8.1A3.5 3.5 0 0 1 10 6.2a3.5 3.5 0 0 1 6.5 1.9c0 4.6-6.5 8.4-6.5 8.4Z" />,
   export: <path d="M10 3v9M6.5 8.5 10 12l3.5-3.5M4 16.5h12" />,
+  locked: <path d="M4.5 9h11v7.5h-11zM7 9V6.5a3 3 0 0 1 6 0V9" />,
   delete: <path d="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.6l.7-11M8.5 8.5v5M11.5 8.5v5" />,
 }
 
@@ -37,12 +38,19 @@ export function Link({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTML
   )
 }
 
-export const Play = ({ game, children, ...rest }: { game: Game; children?: ReactNode } & AnchorHTMLAttributes<HTMLAnchorElement>) => (
-  <a className="key play" aria-label={`Play ${game.name}`} {...rest} href={game.url} onClick={() => noteLaunch(game.id)}>
-    <Icon name="play" />
-    {children}
-  </a>
-)
+/** The start button. For a locked game it stays put, so the arrow keys work as they do everywhere else, and says why. */
+export const Play = ({ game, children, ...rest }: { game: Game; children?: ReactNode } & HTMLAttributes<HTMLElement>) =>
+  game.locked ? (
+    <button className="key play locked" type="button" aria-disabled="true" aria-label={`${game.name} is locked. ${game.locked}`} {...rest}>
+      <Icon name="locked" />
+      {children && game.locked}
+    </button>
+  ) : (
+    <a className="key play" aria-label={`Play ${game.name}`} {...rest} href={game.url} onClick={() => noteLaunch(game.id)}>
+      <Icon name="play" />
+      {children}
+    </a>
+  )
 
 export const Logo = ({ game }: { game: Game }) => (
   <img className="logo" src={game.logo.src} width={game.logo.width} height={game.logo.height} alt={game.name} />
@@ -61,7 +69,7 @@ export const Hero = ({ game, ...rest }: { game: Game; className?: string; onLoad
   />
 )
 
-export const Light = ({ standing: { light, status } }: { standing: Standing }) => (
+export const Light = ({ standing: { light, status } }: { standing: Pick<Standing, 'light' | 'status'> }) => (
   <span className="light" data-light={light}>
     {status}
   </span>

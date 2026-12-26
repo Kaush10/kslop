@@ -58,7 +58,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
           <p className="lead">{game.line}</p>
           <p>{game.about}</p>
         </section>
-        <Controls game={game} />
+        {game.controls.length > 0 && <Controls game={game} />}
       </div>
     </main>
   )

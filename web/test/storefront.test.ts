@@ -22,7 +22,10 @@ describe('progress read from each game’s own save', () => {
   })
 
   it('names the bus line reached in Fuh You Dev Tycoon', () => {
-    expect(progress('fuhdev', { route: 4, saved: 1 })).toEqual({ label: 'Line 5 of 10', progress: 0.4 })
+    const rides = { 'fuhdev.ride.v1': { route: 4 }, 'fuhdev.ride.v1.2': { route: 7 } }
+    expect(progress('fuhdev', rides)).toEqual({ label: 'Line 5 of 10', progress: 0.4 })
+    expect(progress('fuhdev', { ...rides, 'fuhdev.slot': 1 })).toEqual({ label: 'Line 8 of 10', progress: 0.7 })
+    expect(progress('fuhdev', { ...rides, 'fuhdev.slot': 2 })).toBeNull()
   })
 
   it('counts the tracks finished in Wirt Dash', () => {

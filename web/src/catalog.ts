@@ -36,8 +36,10 @@ export interface Game {
   /** Height of a screenshot 1600 wide. */
   shotHeight: number
   controls: Control[]
-  /** Where the game keeps its save in this browser, and how to read progress out of it. */
-  saveKey: string
+  /** Why the game cannot be played right now. */
+  locked?: string
+  /** Where the game keeps its save in this browser, and how to read progress out of it. Several keys make one save. */
+  saveKey: string | string[]
   progress(save: Record<string, unknown>): PlaySummary | null
 }
 
@@ -85,8 +87,9 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line'>> = {
     },
   },
   cyberworlds: {
+    locked: 'Rebuilding in UE5',
     about:
-      'Skim the water, climb into the sky and follow the light. Waking a world opens the next one, and the map goes back to any world you have reached. There is one goal at a time, no clock and nothing to fight.',
+      'Cyberworlds is being rebuilt in Unreal Engine 5, and stays locked until it is ready. These pictures are from the browser version. A save from that version can still be exported here.',
     logo: { src: cyberworldsLogo, width: 400, height: 62 },
     accent: '#f3d9a4',
     shade: '#101d21',
@@ -98,16 +101,7 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line'>> = {
       'The Quiet Continuum, lamps along the shore at dusk',
     ],
     shotHeight: 1000,
-    controls: [
-      { does: 'Fly and steer', Keyboard: ['W', 'A', 'S', 'D'], Gamepad: ['Left stick'], Touch: 'Left thumb' },
-      { does: 'Boost and climb', Keyboard: ['Space'], Gamepad: ['A'], Touch: 'Climb' },
-      { does: 'Glide down, skim low', Keyboard: ['Shift'], Gamepad: ['B'], Touch: 'Low' },
-      { does: 'Interact', Keyboard: ['E'], Gamepad: ['X'], Touch: 'Interact' },
-      { does: 'Look around', Keyboard: ['Drag the mouse'], Gamepad: ['Right stick'], Touch: 'Drag' },
-      { does: 'World map', Keyboard: ['M'], Gamepad: ['Back'], Touch: 'Map' },
-      { does: 'Photo mode', Keyboard: ['P'], Gamepad: ['D-pad up'], Touch: 'In the pause menu' },
-      { does: 'Pause', Keyboard: ['Esc'], Gamepad: ['Start'], Touch: 'Pause' },
-    ],
+    controls: [],
     saveKey: 'cyberworlds.journey',
     progress: (save) => outOf(Object.values(save).filter((world) => isRecord(world) && world.awakened === true).length, 7, 'worlds'),
   },
@@ -136,8 +130,12 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line'>> = {
       { does: 'Fight: yell and tag', Keyboard: ['L', 'U'], Gamepad: ['B', 'RB'], Touch: 'Yell, Tag' },
       { does: 'Fight: super', Keyboard: ['Space'], Gamepad: ['RT'], Touch: 'Super' },
     ],
-    saveKey: 'fuhdev.ride.v1',
-    progress: ({ route }) => (typeof route === 'number' ? { label: `Line ${route + 1} of 10`, progress: Math.min(1, route / 10) } : null),
+    // Three rides, and which of them is in use.
+    saveKey: ['fuhdev.ride.v1', 'fuhdev.ride.v1.2', 'fuhdev.ride.v1.3', 'fuhdev.slot'],
+    progress(save) {
+      const ride = save[['fuhdev.ride.v1', 'fuhdev.ride.v1.2', 'fuhdev.ride.v1.3'][Number(save['fuhdev.slot'] ?? 0)]!]
+      return isRecord(ride) && typeof ride.route === 'number' ? { label: `Line ${ride.route + 1} of 10`, progress: Math.min(1, ride.route / 10) } : null
+    },
   },
   'wirt-dash': {
     about:

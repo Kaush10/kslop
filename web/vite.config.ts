@@ -44,4 +44,6 @@ export default defineConfig({
   base: BASE,
   plugins: [react(), pages()],
   build: { target: 'es2024', assetsInlineLimit: 0 },
+  // GitHub Pages sends no "Vary: Origin". With it, Safari ignores the preloaded font and fetches it again.
+  preview: { cors: false },
 })
