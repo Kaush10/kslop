@@ -8,7 +8,7 @@ export const STORE = `${SITE}/kslop/`
 export const API = 'http://localhost:8787'
 
 /** No page may make a sound while these run: Web Audio renders to memory and media never starts. */
-const silence = () => {
+export const silence = () => {
   const Silent = class extends OfflineAudioContext {
     constructor() {
       super(2, 44100, 44100)
@@ -18,17 +18,30 @@ const silence = () => {
   HTMLMediaElement.prototype.play = () => Promise.resolve()
 }
 
-/** A page that fails its test if anything goes wrong in the console. */
+const allowedConsole = new WeakMap<Page, RegExp[]>()
+
+/** Lets a test that intentionally triggers a browser-logged HTTP status (e.g. 401 or 429) pass console checks. */
+export function allowConsole(page: Page, ...patterns: RegExp[]) {
+  allowedConsole.set(page, [...(allowedConsole.get(page) ?? []), ...patterns])
+}
+
+/** A page that fails its test if anything goes wrong in the console, and a context whose tabs stay silent. */
 export const test = base.extend<{ page: Page }>({
+  context: async ({ context }, use) => {
+    await context.addInitScript(silence)
+    await use(context)
+  },
   page: async ({ page }, use) => {
+    const pageErrors: string[] = []
     const trouble: string[] = []
-    page.on('pageerror', (error) => trouble.push(String(error)))
+    page.on('pageerror', (error) => pageErrors.push(String(error)))
     page.on('console', (message) => {
       if (message.type() === 'error' || message.type() === 'warning') trouble.push(`${message.text()} ${message.location().url}`)
     })
-    await page.addInitScript(silence)
     await use(page)
-    expect(trouble.filter((line) => !EXPECTED.some((known) => known.test(line)))).toEqual([])
+    const known = [...EXPECTED, ...(allowedConsole.get(page) ?? [])]
+    expect(pageErrors).toEqual([])
+    expect(trouble.filter((line) => !known.some((pattern) => pattern.test(line)))).toEqual([])
   },
 })
 

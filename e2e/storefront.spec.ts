@@ -205,3 +205,68 @@ test('the library still works when the API is down', async ({ page }) => {
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
 })
+
+test('storefront status stays honest across missing, matching, and diverged local saves', async ({ page }) => {
+  const cloudSave = { v: 1, money: 45200, career: { stars: { 'hub-0': 3 } } }
+  const sameLengthDiverged = { v: 1, money: 45201, career: { stars: { 'hub-0': 3 } } }
+  expect(JSON.stringify(sameLengthDiverged).length).toBe(JSON.stringify(cloudSave).length)
+
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', cloudSave)
+
+  const expectStanding = async (label: 'In cloud just now' | 'Synced just now') => {
+    await page.goto(STORE)
+    await expect(card(page, 'NIGHTLINE 90')).toContainText(label)
+    await page.goto(`${STORE}games/nightline-90/`)
+    await expect(page.locator('.playbar').getByText(label)).toBeVisible()
+    await page.goto(`${STORE}saves/#nightline-90`)
+    await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toContainText(label)
+  }
+
+  // Cloud save exists, no local save on this device.
+  await expectStanding('In cloud just now')
+
+  // Exact matching local save proves hash agreement -> Synced.
+  await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(cloudSave))
+  await expectStanding('Synced just now')
+
+  // Diverged local save with identical byte length must drop back to In cloud.
+  await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(sameLengthDiverged))
+  await expectStanding('In cloud just now')
+
+  // Restore exact match, then delete local copy from Saves page -> live transition to In cloud.
+  await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(cloudSave))
+  await page.reload()
+  const slot = page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })
+  await expect(slot).toContainText('Synced just now')
+  await page.getByRole('tab', { name: /This device/ }).click()
+  await page.getByRole('button', { name: 'Delete from this device' }).click()
+  await page.getByRole('button', { name: 'Delete save' }).click()
+  await expect(slot).toContainText('In cloud just now')
+})
+
+test('cold-load and idle pages make zero failed requests and zero background polling loops', async ({ page }) => {
+  const failed: string[] = []
+  const requests: string[] = []
+  page.on('response', (response) => {
+    if (response.status() >= 400) failed.push(`${response.status()} ${response.url()}`)
+  })
+  page.on('request', (request) => {
+    requests.push(`${request.method()} ${request.url()}`)
+  })
+
+  for (const url of [STORE, `${STORE}games/nightline-90/`, `${STORE}saves/`, `${STORE}support/`, `${STORE}a-game/`]) {
+    await page.goto(url)
+    await page.waitForLoadState('networkidle')
+  }
+  expect(failed).toEqual([])
+
+  // Stay idle on the storefront and verify no hidden polling loop fires.
+  await page.goto(STORE)
+  await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  const countAfterLoad = requests.length
+  await page.waitForTimeout(3500)
+  expect(requests.slice(countAfterLoad)).toEqual([])
+  expect(failed).toEqual([])
+})
