@@ -1,0 +1,112 @@
+import { useRef, useState } from 'react'
+import { type Game, GAMES, art } from './catalog'
+import { paths } from './router'
+import { ago, type Standings } from './standing'
+import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
+
+/** How far a finger has to travel sideways to change the game. */
+const SWIPE = 48
+/** How long a mouse has to rest on a card. A mouse on its way across the shelf to PLAY changes nothing. */
+const REST = 90
+
+interface Props {
+  game: Game
+  onSelect(game: Game): void
+  standings: Standings
+}
+
+export function Home({ game, onSelect, standings }: Props) {
+  const [firstLoaded, setFirstLoaded] = useState(false)
+  const touch = useRef({ x: 0, y: 0 })
+  const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  const step = (by: number) => onSelect(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
+
+  return (
+    <main className="home" style={theme(game)}>
+      <div className="stage">
+        {GAMES.filter((other) => other === game || firstLoaded).map((other) => (
+          <Hero key={other.id} game={other} className={other === game ? 'on' : ''} onLoad={() => setFirstLoaded(true)} />
+        ))}
+      </div>
+
+      <section
+        className="hero"
+        data-group
+        aria-label="Spotlight"
+        onPointerDown={({ clientX, clientY }) => {
+          touch.current = { x: clientX, y: clientY }
+        }}
+        onPointerUp={({ pointerType, clientX, clientY }) => {
+          const across = clientX - touch.current.x
+          if (pointerType === 'mouse' || Math.abs(across) < SWIPE || Math.abs(across) < Math.abs(clientY - touch.current.y)) return
+          step(across < 0 ? 1 : -1)
+        }}
+        onKeyDown={(event) => {
+          // Past the last button on either side is the next game.
+          const edge = { ArrowLeft: 'data-entry', ArrowRight: 'data-last' }[event.key]
+          if (!edge || !event.currentTarget.querySelector(`[${edge}]`)?.contains(document.activeElement)) return
+          event.preventDefault()
+          step(event.key === 'ArrowRight' ? 1 : -1)
+        }}
+      >
+        <div className="pitch" key={game.id}>
+          <h1>
+            <Logo game={game} />
+          </h1>
+          <p>{game.line}</p>
+        </div>
+        <div className="keys">
+          <Play game={game} data-entry>
+            PLAY
+          </Play>
+          <Link className="key" to={paths.game(game)} data-last>
+            Details
+          </Link>
+        </div>
+        <div className="ticks" role="group" aria-label="Choose a game">
+          {GAMES.map((other) => (
+            <button key={other.id} type="button" aria-label={other.name} aria-current={other === game} onClick={() => onSelect(other)} />
+          ))}
+        </div>
+      </section>
+
+      <ul className="shelf" data-group aria-label="Library">
+        {GAMES.map((other) => {
+          const standing = standings[other.id]
+          const { progress, lastPlayedAt } = standing
+          return (
+            <li key={other.id} className="card" style={theme(other)}>
+              <Link
+                to={paths.game(other)}
+                aria-current={other === game}
+                {...(other === game && { 'data-entry': true, 'data-first': true })}
+                onFocus={() => onSelect(other)}
+                onPointerMove={({ pointerType }) => {
+                  clearTimeout(resting.current)
+                  if (pointerType === 'mouse') resting.current = setTimeout(onSelect, REST, other)
+                }}
+                onPointerLeave={() => clearTimeout(resting.current)}
+              >
+                <span className="shot">
+                  <img src={art(other.id, 'card')} width={720} height={405} alt="" draggable={false} />
+                  {(progress || lastPlayedAt) && (
+                    <span className="tally">
+                      <span>{progress?.label}</span>
+                      <span>{lastPlayedAt && ago(lastPlayedAt)}</span>
+                      {progress?.progress !== undefined && <Progress value={progress.progress} />}
+                    </span>
+                  )}
+                </span>
+                <strong>{other.name}</strong>
+                <Light standing={standing} />
+              </Link>
+              {/* The keyboard reaches the same thing through the big PLAY. */}
+              <Play game={other} tabIndex={-1} />
+            </li>
+          )
+        })}
+      </ul>
+    </main>
+  )
+}

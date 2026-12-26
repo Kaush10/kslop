@@ -1,0 +1,111 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { type Account, refresh, useAccount } from './account'
+import { GAMES } from './catalog'
+import { listenForKeys, usingKeyboard } from './focus'
+import { GameView } from './GameView'
+import { Home } from './Home'
+import { PAGES } from './pages'
+import { back, paths, useRoute } from './router'
+import { Saves } from './Saves'
+import { allStandings } from './standing'
+import { Support } from './Support'
+import { Icon, Link } from './ui'
+
+export function App() {
+  const route = useRoute()
+  const account = useAccount()
+  const standings = useMemo(() => allStandings(account), [account])
+  // The storefront opens on the game played last.
+  const [spotlight, setSpotlight] = useState(() =>
+    GAMES.reduce((latest, game) => ((standings[game.id].lastPlayedAt ?? 0) > (standings[latest.id].lastPlayedAt ?? 0) ? game : latest)),
+  )
+
+  useEffect(() => {
+    void refresh()
+    // A player comes back from a game to this same page, with a newer save.
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') void refresh()
+    }
+    const onRestore = ({ persisted }: PageTransitionEvent) => {
+      if (persisted) void refresh()
+    }
+    document.addEventListener('visibilitychange', onReturn)
+    addEventListener('pageshow', onRestore)
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn)
+      removeEventListener('pageshow', onRestore)
+    }
+  }, [])
+
+  useEffect(() => listenForKeys(() => route.view !== 'home' && back()), [route])
+
+  const arrived = useRef(false)
+  useEffect(() => {
+    document.title = PAGES.find(({ path }) => paths.home + path === location.pathname)?.title ?? 'kslop'
+    if (route.view === 'game') setSpotlight(route.game)
+    if (arrived.current && usingKeyboard) document.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true })
+    arrived.current = true
+  }, [route])
+
+  return (
+    <>
+      <TopBar view={route.view} account={account} />
+      {route.view === 'home' && <Home game={spotlight} onSelect={setSpotlight} standings={standings} />}
+      {route.view === 'game' && <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} />}
+      {route.view === 'saves' && <Saves first={route.game} account={account} standings={standings} />}
+      {route.view === 'support' && <Support />}
+      <footer className="legend" aria-hidden="true">
+        <span>
+          <kbd>←</kbd>
+          <kbd>→</kbd>
+          <kbd>↑</kbd>
+          <kbd>↓</kbd>
+          Move
+        </span>
+        <span>
+          <kbd>Enter</kbd>
+          {route.view === 'home' ? 'Open' : 'Choose'}
+        </span>
+        {route.view !== 'home' && (
+          <span>
+            <kbd>Esc</kbd>
+            Back
+          </span>
+        )}
+      </footer>
+    </>
+  )
+}
+
+function TopBar({ view, account: { status, user } }: { view: string; account: Account }) {
+  const tabs = [
+    { to: paths.home, label: 'Library', icon: 'library', on: view === 'home' || view === 'game' },
+    { to: paths.saves, label: 'Saves', icon: 'saves', on: view === 'saves' },
+    { to: paths.support, label: 'Support', icon: 'support', on: view === 'support' },
+  ] as const
+  return (
+    <div className="topbar" data-group>
+      <Link className="wordmark" to={paths.home} aria-label="kslop home">
+        kslop
+      </Link>
+      <nav>
+        {tabs.map(({ to, label, icon, on }) => (
+          <Link key={to} to={to} aria-current={on ? 'page' : undefined} data-entry={on || undefined}>
+            <Icon name={icon} />
+            {label}
+          </Link>
+        ))}
+      </nav>
+      <Link className="me" to={paths.saves}>
+        {status === 'signed-in' && user ? (
+          <>
+            {user.avatarUrl ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{user.name.slice(0, 1)}</span>}
+            {user.name}
+          </>
+        ) : (
+          { loading: '', guest: 'Sign in', offline: 'Offline', 'signed-in': '' }[status]
+        )}
+      </Link>
+    </div>
+  )
+}
