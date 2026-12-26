@@ -1,50 +1,50 @@
 # kslop
 
-The home of the games on [kaushrajesh.com](https://kaushrajesh.com): a storefront, one account across all of them, and saves that follow a player between devices.
+I built [kslop](https://kaushrajesh.com/kslop/) to carry game saves between devices on kaushrajesh.com. If you make different progress in Nightline 90 on two devices, you choose which save to keep.
 
-| Folder | What it is |
-| --- | --- |
-| `web/` | The storefront, served at `/kslop/` by GitHub Pages |
-| `worker/` | The API: Google sign-in, saves and play stats, on Cloudflare Workers and D1 |
-| `packages/sdk/` | `kslop`, the one file a game loads to sign in and sync |
-| `e2e/` | Playwright tests of all three together |
+![Demo save choice with 17 of 48 stars in the cloud and 14 of 48 on this device.](https://raw.githubusercontent.com/Kaush10/kaush10.github.io/ce09fdcc06dd3a8b48f70cbee33963fb510976a2/src/content/projects/kslop/conflict.webp)
 
-`packages/sdk/src/contract.ts` holds what the API and its clients agree on. All three import it.
+## When both saves changed
+
+Guests save in the browser. If the cloud save differs from both the version a game last saw and the incoming copy, the server returns HTTP 409 with its save. In the Nightline 90 demo above, the player picks which save to keep. Games can opt in to combining best times automatically, while importing another player's save asks first. The stars above are demo data.
 
 ## Run it
 
+Use Node 22.19 or newer. After installation, the guest preview runs without an API or network connection:
+
 ```sh
 npm install
-cp worker/.dev.vars.example worker/.dev.vars
-npm run dev -w worker   # API on localhost:8787, with a local database
-npm run dev -w web      # storefront on localhost:5173/kslop/, in a second terminal
+npm run preview
 ```
 
-To look at the storefront the way a guest sees it, with no API and no network:
+To run the local API and storefront together, copy the example config and start each workspace in its own terminal:
 
 ```sh
-npm run preview         # builds it, then serves localhost:4173/kslop/
+cp worker/.dev.vars.example worker/.dev.vars
 ```
 
-The example settings turn on **Use a test account**, so Google is not needed for local work. A deployed Worker refuses it even if the setting leaks in.
+Terminal 1 (API on `localhost:8787` with a local database):
 
-## Check it
+```sh
+npm run dev -w worker
+```
+
+Terminal 2 (storefront on `localhost:5173/kslop/`):
+
+```sh
+npm run dev -w web
+```
+
+The example settings enable **Use a test account** so Google sign-in is not needed locally. A deployed Worker refuses that option even if the setting leaks in.
+
+## Check and deploy
 
 ```sh
 npm run typecheck
 npm test
 npm run build
-npx playwright install chromium webkit   # once
-npm run e2e                              # starts its own API and storefront
+npx playwright install chromium webkit
+npm run e2e
 ```
 
-The browser tests run in Chromium and WebKit at desktop, iPad and iPhone sizes, with sound off. They leave a screenshot of every screen in `test-results/screens/`.
-
-To put it live, follow [`DEPLOY.md`](DEPLOY.md).
-
-## Add a game
-
-1. Add its id to `GAME_IDS` in `packages/sdk/src/contract.ts`. It has to match the game's path on kaushrajesh.com.
-2. Describe it in `web/src/pages.ts` and `web/src/catalog.ts`. The compiler points out anything missing.
-3. Add its art to `web/public/art/` under the names the other games use, and its logo to `web/src/logos/`.
-4. Load the SDK in the game, following [`packages/sdk/README.md`](packages/sdk/README.md).
+See [DEPLOY.md](DEPLOY.md) for deployment and [packages/sdk/README.md](packages/sdk/README.md) to connect a game.
