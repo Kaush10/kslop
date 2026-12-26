@@ -61,13 +61,13 @@ export const keyStorage = (keys: string[]): SaveStorage<Record<string, Json>> =>
 
 /** What this browser remembers about its last sync. The save itself stays in the game's own key, in the game's own format. */
 export interface SyncNote {
-  /** Whose cloud save `etag` names. */
+  /** The account this local save belongs to, retained across sign-out. Null for an unclaimed guest save. */
   userId: string | null
   /** The copy both sides last agreed on. */
   etag: string | null
   /** The last copy this device uploaded, whether or not it heard that it arrived. */
   sent: string | null
-  /** A conflicting cloud save the player chose to leave for later. */
+  /** Deferred cloud etag, scoped to the destination account for an import. */
   deferred: string | null
   savedAt: number | null
   schemaVersion: number

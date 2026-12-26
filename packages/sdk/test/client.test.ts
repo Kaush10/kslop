@@ -31,12 +31,17 @@ function open(options: Partial<KslopOptions<Save>> = {}) {
     gameId: 'fuhdev',
     schemaVersion: 1,
     localStorageKey: KEY,
-    fetch: api.fetch,
+    fetch: (input, init) => api.fetch(input, init),
     describeSave: ({ level }) => ({ label: `Level ${level}`, progress: level / 100 }),
     ...options,
   })
   clients.push(client)
   return client
+}
+
+function switchPlayer() {
+  api = createFakeApi({ ...player, id: 'u2', name: 'Player Two' })
+  api.signedIn = true
 }
 
 const onDevice = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')
@@ -147,6 +152,18 @@ describe('offline', () => {
     expect(loaded).toHaveBeenCalledWith({ payload: { level: 4 }, schemaVersion: 1 })
   })
 
+  it('aborts a stalled request and lets the queued sync run', async () => {
+    api.signedIn = true
+    const fetch = vi.fn(api.fetch).mockImplementationOnce(() => new Promise(() => {}))
+    const client = open({ fetch })
+    const first = client.sync()
+    const retry = client.sync()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+    await Promise.all([first, retry])
+    expect(client.state).toEqual({ user: player, status: 'synced' })
+  })
+
   it('tries again at most every five seconds however often the game saves', async () => {
     const client = await synced()
     api.online = false
@@ -213,15 +230,39 @@ describe('signing in', () => {
     expect([onDevice(), inCloud()]).toEqual([{ level: 3 }, { level: 40 }])
   })
 
-  it('asks when a different player signs in on the same browser', async () => {
+  it.each([null, 40])('keeps the previous account’s save separate when the next account has level %s', async (level) => {
     const first = await synced()
+    await first.signOut()
     first.destroy()
-    api = createFakeApi({ ...player, id: 'u2' })
-    api.signedIn = true
-    await api.store('fuhdev', { level: 40 })
+    switchPlayer()
+    if (level) await api.store('fuhdev', { level })
     const client = open()
     await client.loadSave()
     expect(client.state.status).toBe('conflict')
+    expect(dialogs()[0]!.shadowRoot!.textContent).toContain('Player Two')
+    client.keepLocal()
+    client.save({ level: 6 })
+    show('hidden')
+    await settle()
+    expect(inCloud()).toEqual(level ? { level } : undefined)
+    expect(api.stats.size).toBe(0)
+    expect(onDevice()).toEqual({ level: 6 })
+    await client.resolveConflict('local')
+    expect(inCloud()).toEqual({ level: 6 })
+    expect(client.state.status).toBe('synced')
+  })
+
+  it('requires a choice even if the second account has the last upload and the game combines saves', async () => {
+    const first = await synced()
+    await first.signOut()
+    first.save({ level: 8 })
+    first.destroy()
+    switchPlayer()
+    await api.store('fuhdev', { level: 5 })
+    const client = open({ combines: true })
+    await client.loadSave()
+    expect(client.state.status).toBe('conflict')
+    expect([onDevice(), inCloud()]).toEqual([{ level: 8 }, { level: 5 }])
   })
 })
 
@@ -238,6 +279,14 @@ describe('signing out', () => {
   it('stays signed in when the API cannot be told', async () => {
     const client = await synced()
     api.online = false
+    expect(await client.signOut()).toBe(false)
+    expect(client.state.user).toEqual(player)
+  })
+
+  it('keeps the player signed in when logout is refused', async () => {
+    const client = await synced({
+      fetch: async (input, init) => String(input).endsWith('/auth/logout') ? new Response(null, { status: 403 }) : api.fetch(input, init),
+    })
     expect(await client.signOut()).toBe(false)
     expect(client.state.user).toEqual(player)
   })
@@ -287,7 +336,7 @@ describe('a conflict', () => {
     await api.store('fuhdev', { level: 10 })
     await client.resolveConflict('local')
     expect(client.state.status).toBe('conflict')
-    expect(client.conflict()!.cloud.detail).toBe('Level 10')
+    expect(client.conflict()!.cloud?.detail).toBe('Level 10')
     expect(inCloud()).toEqual({ level: 10 })
   })
 
@@ -438,6 +487,80 @@ describe('leaving the page', () => {
 })
 
 describe('coming back to a tab left open', () => {
+  it.each(['visibilitychange', 'focus', 'storage', 'online'])('checks the account on %s before a pending save', async (event) => {
+    const client = await synced()
+    client.save({ level: 8 })
+    switchPlayer()
+    if (event === 'visibilitychange') show('visible')
+    else dispatchEvent(new Event(event))
+    await settle()
+    expect(client.state).toMatchObject({ user: { id: 'u2' }, status: 'conflict' })
+    expect(api.log).toEqual(['GET /auth/session', 'GET /api/saves/fuhdev'])
+    expect(onDevice()).toEqual({ level: 8 })
+  })
+
+  it('never applies an import choice to a different account during a session refresh', async () => {
+    const client = await conflicted()
+    switchPlayer()
+    dispatchEvent(new Event('focus'))
+    await client.resolveConflict('local')
+    expect(client.state).toMatchObject({ user: { id: 'u2' }, status: 'conflict' })
+    expect(inCloud()).toBeUndefined()
+  })
+
+  it('binds a pending upload to the player even when the cookie changes before a reconnect event', async () => {
+    const client = await synced()
+    client.save({ level: 8 })
+    switchPlayer()
+    await client.sync()
+    expect(inCloud()).toBeUndefined()
+    expect(onDevice()).toEqual({ level: 8 })
+  })
+
+  it('keeps the running game’s owner when another tab replaces the shared save', async () => {
+    const first = await synced()
+    switchPlayer()
+    await api.store('fuhdev', { level: 40 })
+    const second = open({ onCloudSave() {} })
+    await second.loadSave()
+    await second.resolveConflict('cloud')
+    expect(onDevice()).toEqual({ level: 40 })
+    first.save({ level: 6 })
+    dispatchEvent(new Event('storage'))
+    await settle()
+    expect(first.state).toMatchObject({ user: { id: 'u2' }, status: 'conflict' })
+    expect(inCloud()).toEqual({ level: 40 })
+  })
+
+  it('leaves the new owner intact when the previous account’s upload finishes late', async () => {
+    const fetch = vi.fn(api.fetch)
+    const first = await synced({ fetch })
+    fetch.mockImplementationOnce(async (input, init) => {
+      const response = await api.fetch(input, init)
+      switchPlayer()
+      await api.store('fuhdev', { level: 40 })
+      const second = open({ onCloudSave() {} })
+      await second.loadSave()
+      await second.resolveConflict('cloud')
+      return response
+    })
+    first.save({ level: 6 })
+    await first.sync()
+    const back = open()
+    await back.loadSave()
+    expect(back.state.status).toBe('synced')
+    expect(onDevice()).toEqual({ level: 40 })
+  })
+
+  it('discards an open choice after another tab signs out', async () => {
+    const client = await conflicted()
+    api.signedIn = false
+    dispatchEvent(new Event('focus'))
+    await settle()
+    expect(client.state).toEqual({ user: null, status: 'guest' })
+    expect(dialogs()).toHaveLength(0)
+  })
+
   it('swaps in what another device saved meanwhile, without asking', async () => {
     const onCloudSave = vi.fn()
     await synced({ onCloudSave })
