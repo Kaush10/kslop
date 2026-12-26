@@ -20,6 +20,12 @@ npm run dev -w worker   # API on localhost:8787, with a local database
 npm run dev -w web      # storefront on localhost:5173/kslop/, in a second terminal
 ```
 
+To look at the storefront the way a guest sees it, with no API and no network:
+
+```sh
+npm run preview         # builds it, then serves localhost:4173/kslop/
+```
+
 The example settings turn on **Use a test account**, so Google is not needed for local work. A deployed Worker refuses it even if the setting leaks in.
 
 ## Check it
@@ -34,13 +40,7 @@ npm run e2e                              # starts its own API and storefront
 
 The browser tests run in Chromium and WebKit at desktop, iPad and iPhone sizes, with sound off. They leave a screenshot of every screen in `test-results/screens/`.
 
-## Put it live
-
-In this order, because the storefront is no use without the API:
-
-1. Deploy the API, following [`worker/README.md`](worker/README.md).
-2. Make the repository public, then set **Settings, Pages, Source** to GitHub Actions.
-3. Add the repository variable `DEPLOY_PAGES` with the value `true`. Every push to `main` that passes its checks deploys from then on.
+To put it live, follow [`DEPLOY.md`](DEPLOY.md).
 
 ## Add a game
 

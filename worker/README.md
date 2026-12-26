@@ -27,38 +27,7 @@ Requests from any origin outside `ALLOWED_ORIGINS` are refused, and so is a `ret
 | `API_ORIGIN` | `wrangler.toml` | The API's own address |
 | `ALLOWED_ORIGINS` | `wrangler.toml` | Sites that may call it, separated by commas. Sign-in returns to the first by default |
 | `SESSION_SECRET` | secret | Any long random string. Changing it signs everyone out |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secret | From the Google OAuth client below |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secret | From the Google OAuth client |
 | `DEV_ALLOW_MOCK_AUTH` | `.dev.vars` only | `1` turns on test accounts. Ignored unless `API_ORIGIN` is on this computer |
 
-## Deploy
-
-Run these in `worker/`.
-
-1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), create an OAuth client of type **Web application** with the redirect URI `https://kslop-api.kaushrajesh.com/auth/google/callback`. Under **Audience**, publish the app so that people outside your test list can sign in. It asks only for name, email and picture.
-2. Create the database, and put the id it prints into `wrangler.toml` as `database_id`:
-
-   ```sh
-   npx wrangler login
-   npx wrangler d1 create kslop
-   ```
-
-3. Create the tables:
-
-   ```sh
-   npx wrangler d1 migrations apply DB --remote
-   ```
-
-4. Set the secrets. `openssl rand -base64 32` makes a good `SESSION_SECRET`.
-
-   ```sh
-   npx wrangler secret put SESSION_SECRET
-   npx wrangler secret put GOOGLE_CLIENT_ID
-   npx wrangler secret put GOOGLE_CLIENT_SECRET
-   ```
-
-5. Deploy. The first deploy also creates the DNS record for the subdomain.
-
-   ```sh
-   npx wrangler deploy
-   curl https://kslop-api.kaushrajesh.com/auth/session   # {"authenticated":false}
-   ```
+To put it live, follow [`DEPLOY.md`](../DEPLOY.md).
