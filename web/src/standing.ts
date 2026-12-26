@@ -1,4 +1,5 @@
 import { type GameId, type GameRecord, keyStorage, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
+import { etagOf } from 'kslop/contract'
 import type { Account } from './account'
 import { type Game, GAMES } from './catalog'
 
@@ -20,6 +21,16 @@ export function readDeviceSave(game: Game): DeviceSave | null {
   }
 }
 
+export async function verifySave(record: GameRecord) {
+  const { gameId, save } = record
+  const game = GAMES.find((game) => game.id === gameId)
+  if (!save || !game) return record
+  const device = readDeviceSave(game)
+  if (!device || device.bytes !== save.bytes) return record
+  const etag = await etagOf(save.schemaVersion, device.text).catch(() => null)
+  return etag === save.etag ? { ...record, verifiedText: device.text } : record
+}
+
 /** Everything the storefront says about where a player stands in one game. */
 export interface Standing {
   device: DeviceSave | null
@@ -36,19 +47,22 @@ export type Standings = Record<GameId, Standing>
 export const allStandings = (account: Account) => Object.fromEntries(GAMES.map((game) => [game.id, standing(game, account)])) as Standings
 
 export function standing(game: Game, account: Account): Standing {
-  const record: GameRecord | undefined = account.games[game.id]
+  const record = account.games[game.id]
   const device = readDeviceSave(game)
   const cloud = record?.save ?? null
   const local = readLocalPlay(game.id)
   const launched = readLaunch(game.id)
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, launched) || null
   const progress = record?.stats?.summary ?? local?.summary ?? device?.progress ?? null
-  const [light, status] = describe(account, device, cloud)
+  const [light, status] = describe(account, device, cloud, record?.verifiedText)
   return { device, cloud, lastPlayedAt, progress, light, status }
 }
 
-function describe(account: Account, device: DeviceSave | null, cloud: SaveInfo | null): [Standing['light'], string] {
-  if (cloud) return ['on', `Synced ${ago(cloud.updatedAt)}`]
+function describe(account: Account, device: DeviceSave | null, cloud: SaveInfo | null, verifiedText?: string): [Standing['light'], string] {
+  if (cloud) {
+    const label = device && device.text === verifiedText ? 'Synced' : 'In cloud'
+    return ['on', `${label} ${ago(cloud.updatedAt)}`]
+  }
   if (device) return account.status === 'signed-in' ? ['warn', 'Only on this device'] : ['off', 'Saved on this device']
   return ['off', 'No save yet']
 }

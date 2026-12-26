@@ -1,8 +1,9 @@
 import type { GameId } from 'kslop'
-import { describe, expect, it } from 'vitest'
+import { etagOf } from 'kslop/contract'
+import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
 import { distance } from '../src/focus'
-import { ago, size } from '../src/standing'
+import { ago, size, standing, verifySave } from '../src/standing'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -64,4 +65,26 @@ it('words times and sizes for people', () => {
   expect(size(900)).toBe('900 bytes')
   expect(size(1536)).toBe('1.5 KB')
   expect(size(256 * 1024)).toBe('256 KB')
+})
+
+it('only says synced while the device save matches the cloud hash', async () => {
+  const game = GAMES.find(({ id }) => id === 'cyberworlds')!
+  const text = '{"level":1}'
+  const save = { schemaVersion: 2, bytes: text.length, updatedAt: Date.now(), etag: await etagOf(2, text) }
+  let local: string | null = null
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === game.saveKey ? local : null })
+  try {
+    const record = { gameId: game.id, save, stats: null }
+    const status = (checked: Awaited<ReturnType<typeof verifySave>>) =>
+      standing(game, { status: 'signed-in', user: null, games: { cyberworlds: checked } }).status
+    expect(status(await verifySave(record))).toBe('In cloud just now')
+    local = text
+    const match = await verifySave(record)
+    expect(status(match)).toBe('Synced just now')
+    local = '{"level":2}'
+    expect(status(match)).toBe('In cloud just now')
+    expect(status(await verifySave(record))).toBe('In cloud just now')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

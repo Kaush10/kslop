@@ -1,6 +1,7 @@
 import { API_BASE } from 'kslop'
 import type { CloudSave, GameId, GameRecord, Session, User } from 'kslop/contract'
 import { useSyncExternalStore } from 'react'
+import { verifySave } from './standing'
 
 const API = import.meta.env.VITE_API_BASE ?? API_BASE
 
@@ -8,7 +9,7 @@ export interface Account {
   /** `loading` until the API has answered once. */
   status: 'loading' | 'guest' | 'signed-in' | 'offline'
   user: User | null
-  games: Partial<Record<GameId, GameRecord>>
+  games: Partial<Record<GameId, GameRecord & { verifiedText?: string }>>
 }
 
 /** What the API said when a sign-in came back without a session. Read once, then gone from the address bar. */
@@ -34,7 +35,8 @@ export async function refresh(): Promise<void> {
     const session = (await (await call('/auth/session')).json()) as Session
     if (!session.authenticated) return set({ status: 'guest', user: null, games: {} })
     const { games } = (await (await call('/api/saves')).json()) as { games: GameRecord[] }
-    set({ status: 'signed-in', user: session.user, games: Object.fromEntries(games.map((game) => [game.gameId, game])) })
+    const checked = await Promise.all(games.map(verifySave))
+    set({ status: 'signed-in', user: session.user, games: Object.fromEntries(checked.map((game) => [game.gameId, game])) })
   } catch {
     set({ ...account, status: 'offline' })
   }
