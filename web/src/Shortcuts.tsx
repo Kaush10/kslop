@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import type { RefObject } from 'react'
 import styles from './shortcuts.css?inline'
 
 const SHORTCUTS: [does: string, keyboard: string[], gamepad: string[]][] = [
@@ -14,12 +14,9 @@ const Caps = ({ keys }: { keys: string[] }) => (
 )
 
 /** What the keyboard and a controller do on the storefront. The browser keeps focus inside, and gives it back on close. */
-export function Shortcuts({ onClose }: { onClose(): void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => dialog.current!.showModal(), [])
-
+export function Shortcuts({ dialog }: { dialog: RefObject<HTMLDialogElement | null> }) {
   return (
-    <dialog ref={dialog} className="confirm shortcuts" aria-labelledby="shortcuts-title" onClose={onClose}>
+    <dialog ref={dialog} className="confirm shortcuts" aria-labelledby="shortcuts-title">
       <style>{styles}</style>
       <h2 id="shortcuts-title">Shortcuts</h2>
       <table>

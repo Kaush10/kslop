@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { currentUser, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
-import { fetchSave, signOut } from '../src/cloud'
+import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
 import { navigate, paths } from '../src/router'
 import { allStandings, standing } from '../src/standing'
 import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from '../src/sync'
@@ -114,6 +114,74 @@ it('ignores a late logout and cloud read after another player signs in', async (
   await logout
   expect(currentUser(second)).toBe(true)
   expect(files.size).toBe(0)
+})
+
+it.each(['logout', 'account deletion', 'account switch', 'save deletion', 'replacement'] as const)(
+  'discards shared reads across %s, even if the same player requests the same version again',
+  async (change) => {
+    send.mockImplementation(async () => session())
+    await refresh()
+    const { etag } = cloud
+    send.mockClear()
+    let finish!: (response: Response) => void
+    send.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    const first = fetchSave(game.id, etag)
+    const second = fetchSave(game.id, etag)
+    expect(send).toHaveBeenCalledTimes(1)
+
+    if (change === 'logout') await signOut(user.id)
+    if (change === 'account deletion') await deleteAccount(user.id)
+    if (change === 'account switch') {
+      send.mockResolvedValueOnce(session({ ...user, id: 'second' }))
+      await refresh()
+    }
+    if (change === 'save deletion') await deleteSave(game.id, user.id, etag)
+    if (change === 'replacement') {
+      send.mockResolvedValueOnce(Response.json(cloud))
+      await putSave(game.id, user.id, JSON.stringify(journey), etag)
+    }
+    await refresh()
+    send.mockResolvedValueOnce(Response.json({ ...cloud, etag, updatedAt: 20 }))
+    const fresh = fetchSave(game.id, etag)
+    finish(Response.json({ ...cloud, etag }))
+    const results = await Promise.allSettled([first, second, fresh])
+    expect(results).toMatchObject([{ status: 'rejected' }, { status: 'rejected' }, { status: 'fulfilled', value: { updatedAt: 20 } }])
+  },
+)
+
+it('drops a cached copy after a write and rejects a response for another version', async () => {
+  send.mockImplementation(async () => session())
+  await refresh()
+  send.mockResolvedValueOnce(Response.json(cloud))
+  await fetchSave(game.id, cloud.etag)
+  const newer = { ...cloud, etag: 'newer' }
+  send.mockResolvedValueOnce(Response.json(newer)).mockResolvedValueOnce(Response.json(newer))
+  await putSave(game.id, user.id, JSON.stringify(journey), cloud.etag)
+  await expect(fetchSave(game.id, cloud.etag)).rejects.toThrow('Save changed')
+})
+
+it('keeps restore independent of inspection but invalidates an older inspection when restore sees a new copy', async () => {
+  send.mockResolvedValueOnce(session())
+  await refresh()
+  send.mockResolvedValueOnce(Response.json(cloud)).mockResolvedValueOnce(Response.json(cloud))
+  await Promise.all([fetchSave(game.id), fetchSave(game.id, cloud.etag)])
+
+  const newer = { ...cloud, etag: 'newer' }
+  send.mockResolvedValueOnce(Response.json(newer)).mockResolvedValueOnce(Response.json(newer))
+  await expect(fetchSave(game.id)).resolves.toEqual(newer)
+  await expect(fetchSave(game.id, cloud.etag)).rejects.toThrow('Save changed')
+})
+
+it('rejects an older read when a refresh lists a new version', async () => {
+  const listed = (etag: string) => Response.json({ authenticated: true, user, games: [{ gameId: game.id, save: { ...cloud, etag } }] })
+  send.mockResolvedValueOnce(listed('older'))
+  await refresh()
+  let finish!: (response: Response) => void
+  send.mockReturnValueOnce(new Promise((resolve) => { finish = resolve })).mockResolvedValueOnce(listed('newer'))
+  const pending = fetchSave(game.id, 'older')
+  await refresh()
+  finish(Response.json({ ...cloud, etag: 'older' }))
+  await expect(pending).rejects.toThrow('Save changed')
 })
 
 it('cancels a queued view transition when the player stays on the current page', () => {

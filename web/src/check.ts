@@ -75,7 +75,7 @@ export function cloudText(game: Game, device: DeviceSave): string | null {
   if (game.id === 'wirt-dash') {
     cloud = wirtRecords(save)
   } else {
-    const clean: Record<string, unknown> = {}
+    const clean: Record<string, unknown> = Object.create(null)
     for (const field in save) {
       if (NIGHTLINE_SETTINGS.has(field)) continue
       if (field === 'best' && isRecord(save.best) && 'replay' in save.best) {

@@ -105,6 +105,10 @@ describe('what each game shares with the cloud', () => {
     expect(uploads('nightline-90', save)).toBe('{"version":2,"car":"gt90","best":{"score":9},"career":{"credits":5}}')
   })
 
+  it('preserves a literal __proto__ field when removing device settings', () => {
+    expect(uploads('nightline-90', JSON.parse('{"__proto__":1,"music":false}'))).toBe('{"__proto__":1}')
+  })
+
   it('sends only Wirt Dash records, in the order the game does, and nothing before there are any', () => {
     expect(uploads('wirt-dash', { music: 7, scores: { 2: 5, 1: 3 }, best: { 1: 41 }, trials: {}, legacyTrack: 4 })).toBe(
       '{"best":{"1":41},"scores":{"1":3,"2":5},"legacyTrack":4}',
@@ -200,6 +204,23 @@ describe('what differs between two copies', () => {
       { path: ['best'], cloud: null, device: { score: 9 } },
       { path: ['day'], cloud: undefined, device: 4 },
     ])
+  })
+
+  it('compares only fields present in the JSON, including prototype names', () => {
+    expect(changes(JSON.parse('{"constructor":1,"__proto__":null}'), { toString: 2 })).toEqual([
+      { path: ['constructor'], cloud: 1, device: undefined },
+      { path: ['__proto__'], cloud: null, device: undefined },
+      { path: ['toString'], cloud: undefined, device: 2 },
+    ])
+  })
+
+  it('stops after the first difference beyond the visible rows', () => {
+    expect(changes(Array(50_000).fill(0), [])).toHaveLength(201)
+  })
+
+  it('follows deeply nested save paths without overflowing the stack', () => {
+    const deep = (n: number) => JSON.parse('['.repeat(4000) + n + ']'.repeat(4000))
+    expect(changes(deep(1), deep(2))[0]!.path).toHaveLength(4000)
   })
 
   it('does not count the order of fields, but does tell a list from a table', () => {

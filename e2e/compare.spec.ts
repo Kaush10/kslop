@@ -168,6 +168,7 @@ test('a game’s page counts sessions on both sides, dates the last one, and goe
   await expect(playbar).toContainText('7 on this device')
   const exact = await page.evaluate((at) => new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(at), played)
   await expect(playbar).toContainText(exact)
+  await expect(playbar.locator('time')).toHaveAttribute('datetime', new Date(played).toISOString())
   const boxes = () => playbar.locator('dl > div, .key').evaluateAll((nodes) => nodes.map((node) => JSON.stringify(node.getBoundingClientRect())))
   const before = await boxes()
   await postStats(page, 'nightline-90', { label: '1 of 48 stars' })
@@ -189,4 +190,61 @@ test('a game’s page counts sessions on both sides, dates the last one, and goe
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
   await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toHaveAttribute('aria-expanded', 'true')
   await expect(sync(page)).toContainText('This device has changed since the last sync.')
+})
+
+test('an open comparison follows edits and sync notes from another tab', async ({ page, context }) => {
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ x: 1 }))
+  await keep(page, { nightline90: night({ x: 2 }) })
+  await openSaves(page, '#nightline-90')
+  await button(page, 'See changes').click()
+  await expect(differs(page)).toContainText('x12')
+
+  const other = await context.newPage()
+  await other.goto(STORE)
+  await playOn(other, 'nightline90', night({ x: 2 }), 2 * HOUR)
+  await expect(reading(page, 'Saved')).toContainText('This device is 2 hours newer')
+  await keep(other, { nightline90: night({ x: 3 }) })
+  await expect(differs(page)).toContainText('x13')
+  await other.evaluate(() => localStorage.setItem('nightline90', '{'))
+  await expect(differs(page)).toHaveCount(0)
+  await expect(button(page, 'Upload to cloud')).toHaveCount(0)
+})
+
+test('a new cloud copy clears the previous comparison before its values arrive', async ({ page }) => {
+  await signIn(page, newName())
+  const etag = await agree(page, 'nightline-90', 'nightline90', night({ x: 1 }))
+  await keep(page, { nightline90: night({ x: 2 }) })
+  await openSaves(page, '#nightline-90')
+  await button(page, 'See changes').click()
+  await expect(differs(page)).toContainText('x12')
+  await putSave(page, 'nightline-90', night({ x: 3 }), etag)
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await page.route(`${API}/api/saves/nightline-90`, async (route) => {
+    await gate
+    await route.continue()
+  })
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(sync(page)).toContainText('The two copies are different.')
+  await expect(differs(page).getByRole('table')).toHaveCount(0)
+  release()
+  await expect(differs(page)).toContainText('x32')
+})
+
+test('out-of-range dates in browser storage do not hide the game or its saves', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', night({ x: 1 }))
+  const invalid = 8_640_000_000_000_001
+  await keep(page, {
+    nightline90: night({ x: 2 }),
+    'kslop.sync.nightline90': { schemaVersion: 1, userId: null, savedAt: invalid },
+    'kslop.play.nightline-90': { lastPlayedAt: invalid, sessions: 2, summary: null },
+    'kslop.launched.nightline-90': invalid,
+  })
+  await page.goto(`${STORE}games/nightline-90/`)
+  await expect(page.locator('.playbar')).toContainText('2 on this device')
+  await expect(page.locator('.playbar time')).toHaveCount(0)
+  await page.goto(`${STORE}saves/#nightline-90`)
+  await expect(reading(page, 'Saved')).toContainText('This device: Not known')
 })
