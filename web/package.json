@@ -8,7 +8,7 @@
     "test": "vitest run",
     "build": "vite build",
     "preview": "vite preview --port 4173 --strictPort",
-    "build:e2e": "vite build --mode development --outDir dist-e2e --logLevel warn && mkdir dist-e2e/a-game && cp ../e2e/game.html dist-e2e/a-game/index.html && cp ../packages/sdk/dist/kslop.js dist-e2e/a-game"
+    "build:e2e": "VITE_API_BASE=http://localhost:8787 VITE_MOCK_AUTH=1 vite build --outDir dist-e2e --logLevel warn && mkdir dist-e2e/a-game && cp ../e2e/game.html dist-e2e/a-game/index.html && cp ../packages/sdk/dist/kslop.js dist-e2e/a-game"
   },
   "dependencies": {
     "kslop": "^1.0.0",

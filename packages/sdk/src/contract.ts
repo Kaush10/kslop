@@ -1,5 +1,7 @@
 /** What the API and its clients agree on. The Worker, the SDK and the storefront all import it from here. */
 
+export const API_BASE = 'https://kslop-api.kaushrajesh.com'
+
 export const GAME_IDS = ['nightline-90', 'cyberworlds', 'fuhdev', 'wirt-dash'] as const
 export type GameId = (typeof GAME_IDS)[number]
 
@@ -16,6 +18,8 @@ export interface User {
 }
 
 export type Session = { authenticated: false } | { authenticated: true; user: User }
+
+export type SessionWithSaves = { authenticated: false } | { authenticated: true; user: User; games: GameRecord[] }
 
 /** What a game says about its last session, for the storefront to show. */
 export interface PlaySummary {
@@ -56,12 +60,14 @@ export interface ConflictBody {
   server: CloudSave
 }
 
+const encoder = new TextEncoder()
+
 /**
  * Names a save by its contents: base64url SHA-256 of the schema version, a newline and the compact JSON. The client can
  * work it out too, which is how it tells whether this device has changed since the last sync.
  */
 export async function etagOf(schemaVersion: number, payloadJson: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${schemaVersion}\n${payloadJson}`))
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${schemaVersion}\n${payloadJson}`))
   return btoa(String.fromCharCode(...new Uint8Array(digest)))
     .replaceAll('+', '-')
     .replaceAll('/', '_')

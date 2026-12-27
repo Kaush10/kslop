@@ -588,6 +588,37 @@ describe('coming back to a tab left open', () => {
     await settle()
     expect(api.log).toEqual([])
   })
+
+  it('uses If-None-Match 304 on unchanged rechecks and still uploads local edits when cloud stayed put', async () => {
+    const statuses: number[] = []
+    const client = await synced({
+      fetch: async (input, init) => {
+        const res = await api.fetch(input, init)
+        if (String(input).endsWith('/api/saves/fuhdev') && (init?.method ?? 'GET') === 'GET') statuses.push(res.status)
+        return res
+      },
+    })
+    show('hidden')
+    show('visible')
+    await settle()
+    expect(statuses.at(-1)).toBe(304)
+    expect(client.state.status).toBe('synced')
+
+    // Local change made while offline/unpushed still uploads cleanly after a 304 confirms cloud is unchanged.
+    client.destroy()
+    localStorage.setItem(KEY, '{"level":8}')
+    const reopened = open({
+      fetch: async (input, init) => {
+        const res = await api.fetch(input, init)
+        if (String(input).endsWith('/api/saves/fuhdev') && (init?.method ?? 'GET') === 'GET') statuses.push(res.status)
+        return res
+      },
+    })
+    await reopened.loadSave()
+    expect(statuses.at(-1)).toBe(304)
+    expect(reopened.state.status).toBe('synced')
+    expect(inCloud()).toEqual({ level: 8 })
+  })
 })
 
 describe('a game with its own storage', () => {
@@ -703,6 +734,16 @@ describe('the account badge', () => {
     expect(open().signInUrl()).toBe(
       'https://kslop-api.kaushrajesh.com/auth/google/start?return_to=https%3A%2F%2Fkaushrajesh.com%2Ffuhdev%2F',
     )
+  })
+
+  it('does not duplicate the startup sync when mounted right after loadSave', async () => {
+    api.signedIn = true
+    const client = open()
+    await client.loadSave()
+    api.log.length = 0
+    mount(client)
+    await settle()
+    expect(api.log).toEqual([])
   })
 
   it('leaves nothing behind when removed', () => {

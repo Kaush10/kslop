@@ -56,13 +56,28 @@ export const Logo = ({ game }: { game: Game }) => (
   <img className="logo" src={game.logo.src} width={game.logo.width} height={game.logo.height} alt={game.name} />
 )
 
-export const Hero = ({ game, ...rest }: { game: Game; className?: string; onLoad?: () => void }) => (
+export const HERO_SIZES = '(max-width: 640px) 600px, max(100vw, 120vh)'
+
+export const Hero = ({
+  game,
+  fetchPriority,
+  decoding,
+  ...rest
+}: {
+  game: Game
+  className?: string
+  fetchPriority?: 'high' | 'low' | 'auto'
+  decoding?: 'sync' | 'async' | 'auto'
+  onLoad?: () => void
+}) => (
   <img
     {...rest}
     src={art(game.id, 'hero-1200')}
     srcSet={`${art(game.id, 'hero-1200')} 1200w, ${art(game.id, 'hero-2400')} 2400w`}
-    // The art covers a box that is often taller than it is wide, so it is drawn wider than the screen.
-    sizes="max(100vw, 120vh)"
+    // On desktop the art covers a tall box; on phones the stage is 54svh, so 1200w is already 1.5x+ screen density.
+    sizes={HERO_SIZES}
+    fetchPriority={fetchPriority ?? (rest.className === 'on' ? 'high' : 'low')}
+    decoding={decoding ?? (rest.className === 'on' ? 'auto' : 'async')}
     style={theme(game)}
     alt=""
     draggable={false}

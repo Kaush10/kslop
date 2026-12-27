@@ -1,11 +1,12 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from 'react'
 import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
 import { type Game, GAMES, art } from './catalog'
-import { Preview } from './Preview'
 import { exportSave, readSave, type Side } from './export'
 import { ago, size, type Standing, type Standings } from './standing'
 import { Icon, Light, theme } from './ui'
+
+const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
 
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
   const [open, setOpen] = useState(() => first ?? GAMES.find(({ id }) => standings[id].cloud ?? standings[id].device) ?? GAMES[0]!)
@@ -24,7 +25,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               data-first={game === open || undefined}
               onClick={() => setOpen(game)}
             >
-              <img src={art(game.id, 'card')} width={720} height={405} alt="" />
+              <img src={art(game.id, 'card')} width={720} height={405} alt="" decoding="async" />
               <strong>{game.name}</strong>
               <Light standing={standings[game.id]} />
             </button>
@@ -32,7 +33,9 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
           </li>
         ))}
       </ul>
-      <Preview />
+      <Suspense fallback={null}>
+        <Preview />
+      </Suspense>
     </main>
   )
 }
@@ -56,7 +59,7 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
   const [logoutFailed, setLogoutFailed] = useState(false)
   const [title, detail] = user && status === 'signed-in' ? [user.name, user.email] : ACCOUNT_TEXT[status as 'guest']
   return (
-    <section className="account" data-group aria-label="Account">
+    <section className="account" data-group data-status={status} aria-label="Account">
       {user?.avatarUrl ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{user ? user.name.slice(0, 1) : '?'}</span>}
       <div>
         <h2>{title}</h2>

@@ -18,14 +18,11 @@ export function parseGameId(raw: string): GameId {
   return id
 }
 
-const INFO = 'schema_version AS schemaVersion, updated_at AS updatedAt, etag, LENGTH(CAST(payload_json AS BLOB)) AS bytes'
+const INFO = 'schema_version AS schemaVersion, updated_at AS updatedAt, etag, OCTET_LENGTH(payload_json) AS bytes'
 
 type SaveRow = SaveInfo & { payload_json: string }
 
 const toSave = ({ payload_json, ...info }: SaveRow): CloudSave => ({ ...info, payload: JSON.parse(payload_json) })
-
-const selectSave = (db: D1Database, userId: string, gameId: GameId) =>
-  db.prepare(`SELECT ${INFO}, payload_json FROM game_saves WHERE user_id = ? AND game_id = ?`).bind(userId, gameId)
 
 type StatsRow = Omit<PlayStats, 'summary'> & { summary_json: string | null }
 
@@ -34,27 +31,82 @@ const toStats = ({ summary_json, ...stats }: StatsRow): PlayStats => ({
   summary: summary_json === null ? null : JSON.parse(summary_json),
 })
 
-export async function listSaves(db: D1Database, userId: string): Promise<Response> {
-  const [saves, stats] = await db.batch([
-    db.prepare(`SELECT game_id AS gameId, ${INFO} FROM game_saves WHERE user_id = ?`).bind(userId),
+export const sessionSavesQueries = (db: D1Database, sessionId: string, now: number) =>
+  [
     db
-      .prepare('SELECT game_id AS gameId, last_played_at AS lastPlayedAt, sessions, summary_json FROM play_stats WHERE user_id = ?')
-      .bind(userId),
-  ])
-  const saved = new Map((saves!.results as ({ gameId: GameId } & SaveInfo)[]).map(({ gameId, ...info }) => [gameId, info]))
-  const played = new Map((stats!.results as ({ gameId: GameId } & StatsRow)[]).map(({ gameId, ...row }) => [gameId, toStats(row)]))
+      .prepare(
+        `SELECT game_id AS gameId, ${INFO} FROM game_saves
+         WHERE user_id = (SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?)`,
+      )
+      .bind(sessionId, now),
+    db
+      .prepare(
+        `SELECT game_id AS gameId, last_played_at AS lastPlayedAt, sessions, summary_json FROM play_stats
+         WHERE user_id = (SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?)`,
+      )
+      .bind(sessionId, now),
+  ] as const
+
+export function formatGames(saves: unknown[], stats: unknown[]): GameRecord[] {
+  const saved = new Map((saves as ({ gameId: GameId } & SaveInfo)[]).map(({ gameId, ...info }) => [gameId, info]))
+  const played = new Map((stats as ({ gameId: GameId } & StatsRow)[]).map(({ gameId, ...row }) => [gameId, toStats(row)]))
   const games: GameRecord[] = GAME_IDS.map((gameId) => ({
     gameId,
     save: saved.get(gameId) ?? null,
     stats: played.get(gameId) ?? null,
   }))
-  return json({ games: games.filter(({ save, stats }) => save || stats) })
+  return games.filter(({ save, stats }) => save || stats)
 }
 
-export async function getSave(db: D1Database, userId: string, gameId: GameId): Promise<Response> {
-  const row = await selectSave(db, userId, gameId).first<SaveRow>()
+export async function listSaves(db: D1Database, sessionId: string, expectedUser: string | null): Promise<Response> {
+  const now = Date.now()
+  const [session, saves, stats] = await db.batch([
+    db.prepare('SELECT user_id AS id FROM sessions WHERE id = ? AND expires_at > ?').bind(sessionId, now),
+    ...sessionSavesQueries(db, sessionId, now),
+  ])
+  const user = session!.results[0] as { id: string } | undefined
+  if (!user || (expectedUser !== null && expectedUser !== user.id)) throw new HttpError(401, { error: 'signed_out' })
+  return json({ games: formatGames(saves!.results, stats!.results) })
+}
+
+const stripEtag = (value: string) => value.trim().replace(/^W\//, '').replaceAll('"', '')
+
+const matchesEtag = (header: string | null, etag: string) =>
+  header !== null && header.split(',').some((part) => stripEtag(part) === etag)
+
+export async function getSave(
+  request: Request,
+  db: D1Database,
+  sessionId: string,
+  expectedUser: string | null,
+  gameId: GameId,
+): Promise<Response> {
+  const ifNoneMatch = request.headers.get('If-None-Match')
+  const singleIfNoneMatch = ifNoneMatch && !ifNoneMatch.includes(',') ? stripEtag(ifNoneMatch) : null
+  const row = await db
+    .prepare(
+      `SELECT
+         sessions.user_id AS userId,
+         game_saves.schema_version AS schemaVersion,
+         game_saves.updated_at AS updatedAt,
+         game_saves.etag AS etag,
+         OCTET_LENGTH(game_saves.payload_json) AS bytes,
+         CASE WHEN game_saves.etag = ?4 THEN NULL ELSE game_saves.payload_json END AS payload_json
+       FROM sessions
+       LEFT JOIN game_saves ON game_saves.user_id = sessions.user_id AND game_saves.game_id = ?3
+       WHERE sessions.id = ?1 AND sessions.expires_at > ?2`,
+    )
+    .bind(sessionId, Date.now(), gameId, singleIfNoneMatch)
+    .first<{ userId: string } & ({ etag: null } | SaveRow)>()
+  if (!row || (expectedUser !== null && expectedUser !== row.userId)) throw new HttpError(401, { error: 'signed_out' })
   // Having no save yet is normal, and a 404 would put an error in every new player's console.
-  return row ? json(toSave(row)) : new Response(null, { status: 204 })
+  if (row.etag === null) return new Response(null, { status: 204 })
+  const etagHeader = `"${row.etag}"`
+  if (matchesEtag(ifNoneMatch, row.etag)) {
+    return new Response(null, { status: 304, headers: { ETag: etagHeader, 'Cache-Control': 'no-store' } })
+  }
+  const { userId: _, ...save } = row
+  return json(toSave(save), 200, { ETag: etagHeader })
 }
 
 /**
@@ -81,7 +133,12 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
          RETURNING etag`,
       )
       .bind(userId, gameId, schemaVersion, payloadJson, Date.now(), etag, seen),
-    selectSave(db, userId, gameId),
+    db
+      .prepare(
+        `SELECT ${INFO}, CASE WHEN etag = ?3 THEN NULL ELSE payload_json END AS payload_json
+         FROM game_saves WHERE user_id = ?1 AND game_id = ?2`,
+      )
+      .bind(userId, gameId, etag),
   ])
   const row = stored!.results[0] as SaveRow
   if (!written!.results.length) return json({ error: 'conflict', server: toSave(row) } satisfies ConflictBody, 409)

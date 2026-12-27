@@ -1,8 +1,9 @@
-import type { Session, User } from 'kslop/contract'
+import type { Session, SessionWithSaves, User } from 'kslop/contract'
 import type { Config } from './config'
 import { randomToken, sha256, sign, unsign } from './crypto'
 import { HttpError, json, readCookie, redirect } from './http'
 import { deleteExpired, rateLimit } from './limits'
+import { formatGames, sessionSavesQueries } from './saves'
 
 const STATE_SECONDS = 10 * 60
 const SESSION_SECONDS = 30 * 24 * 60 * 60
@@ -174,26 +175,36 @@ async function signIn(profile: Profile, redirectTo: string, config: Config): Pro
   ])
 }
 
-async function sessionId(request: Request, config: Config): Promise<string | undefined> {
+export async function sessionId(request: Request, config: Config): Promise<string | undefined> {
   const token = readCookie(request, cookieName(config, 'kslop_session'))
   return token && unsign(token, config.SESSION_SECRET)
 }
 
-export async function findUser(request: Request, config: Config): Promise<User | null> {
+export async function findUserId(request: Request, config: Config): Promise<string | null> {
   const id = await sessionId(request, config)
   if (!id) return null
-  return config.DB.prepare(
+  return config.DB.prepare('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?').bind(id, Date.now()).first<string>('user_id')
+}
+
+export async function getSession(request: Request, url: URL, config: Config): Promise<Response> {
+  const id = await sessionId(request, config)
+  if (!id) return json({ authenticated: false } satisfies Session)
+  const now = Date.now()
+  const userQuery = config.DB.prepare(
     `SELECT users.id, display_name AS name, email, avatar_url AS avatarUrl
      FROM sessions JOIN users ON users.id = sessions.user_id
      WHERE sessions.id = ? AND sessions.expires_at > ?`,
-  )
-    .bind(id, Date.now())
-    .first<User>()
-}
+  ).bind(id, now)
 
-export async function getSession(request: Request, config: Config): Promise<Response> {
-  const user = await findUser(request, config)
-  return json((user ? { authenticated: true, user } : { authenticated: false }) satisfies Session)
+  if (url.searchParams.get('include') !== 'saves') {
+    const user = await userQuery.first<User>()
+    return json((user ? { authenticated: true, user } : { authenticated: false }) satisfies Session)
+  }
+
+  const [users, saves, stats] = await config.DB.batch([userQuery, ...sessionSavesQueries(config.DB, id, now)])
+  const user = users!.results[0] as User | undefined
+  if (!user) return json({ authenticated: false } satisfies SessionWithSaves)
+  return json({ authenticated: true, user, games: formatGames(saves!.results, stats!.results) } satisfies SessionWithSaves)
 }
 
 export async function logout(request: Request, config: Config): Promise<Response> {

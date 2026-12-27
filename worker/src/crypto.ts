@@ -7,8 +7,16 @@ export const randomToken = () => base64url(crypto.getRandomValues(new Uint8Array
 export const sha256 = async (value: string) =>
   base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', text.encode(value))))
 
-const hmacKey = (secret: string) =>
-  crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+const hmacKeys = new Map<string, Promise<CryptoKey>>()
+
+const hmacKey = (secret: string) => {
+  let key = hmacKeys.get(secret)
+  if (!key) {
+    key = crypto.subtle.importKey('raw', text.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
+    hmacKeys.set(secret, key)
+  }
+  return key
+}
 
 /** `value.signature` */
 export async function sign(value: string, secret: string): Promise<string> {

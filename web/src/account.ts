@@ -1,5 +1,4 @@
-import { API_BASE } from 'kslop'
-import type { CloudSave, GameId, GameRecord, Session, User } from 'kslop/contract'
+import { API_BASE, type CloudSave, type GameId, type GameRecord, type SessionWithSaves, type User } from 'kslop/contract'
 import { useSyncExternalStore } from 'react'
 import { verifySave } from './standing'
 
@@ -9,7 +8,7 @@ export interface Account {
   /** `loading` until the API has answered once. */
   status: 'loading' | 'guest' | 'signed-in' | 'offline'
   user: User | null
-  games: Partial<Record<GameId, GameRecord & { verifiedText?: string }>>
+  games: Partial<Record<GameId, GameRecord & { verifiedText?: string; verifiedCloudText?: string }>>
 }
 
 /** What the API said when a sign-in came back without a session. Read once, then gone from the address bar. */
@@ -19,8 +18,10 @@ if (signInResult) history.replaceState(history.state, '', location.pathname)
 let account: Account = { status: 'loading', user: null, games: {} }
 let revision = 0
 const listeners = new Set<() => void>()
+const saveCache = new Map<string, CloudSave>()
 
 function set(next: Account) {
+  if (next.user?.id !== account.user?.id) saveCache.clear()
   revision++
   account = next
   for (const notify of listeners) notify()
@@ -43,11 +44,10 @@ export async function refresh(): Promise<void> {
   // A late read must not restore an account after logout or deletion.
   const current = ++revision
   try {
-    const session = (await (await call('/auth/session')).json()) as Session
+    const session = (await (await call('/auth/session?include=saves')).json()) as SessionWithSaves
     if (current !== revision) return
     if (!session.authenticated) return guest()
-    const { games } = (await (await call('/api/saves', 'GET', session.user.id)).json()) as { games: GameRecord[] }
-    const checked = await Promise.all(games.map(verifySave))
+    const checked = await Promise.all(session.games.map(verifySave))
     if (current !== revision) return
     set({ status: 'signed-in', user: session.user, games: Object.fromEntries(checked.map((game) => [game.gameId, game])) })
   } catch {
@@ -67,11 +67,21 @@ export async function deleteAccount(userId: string): Promise<void> {
   guest()
 }
 
-export const fetchSave = async (id: GameId) =>
-  (await (await call(`/api/saves/${id}`, 'GET', account.user!.id)).json()) as CloudSave
+export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
+  const userId = account.user!.id
+  const key = etag ? `${userId}:${id}:${etag}` : null
+  const cached = key ? saveCache.get(key) : undefined
+  if (cached) return cached
+  const save = (await (await call(`/api/saves/${id}`, 'GET', userId)).json()) as CloudSave
+  saveCache.set(`${userId}:${id}:${save.etag}`, save)
+  return save
+}
 
 export async function deleteSave(id: GameId, userId: string): Promise<void> {
   await call(`/api/saves/${id}`, 'DELETE', userId)
+  for (const key of saveCache.keys()) {
+    if (key.startsWith(`${userId}:${id}:`)) saveCache.delete(key)
+  }
   await refresh()
 }
 

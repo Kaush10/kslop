@@ -75,11 +75,21 @@ function Showcase({ game }: { game: Game }) {
         className="reel"
         ref={reel}
         tabIndex={-1}
-        onScroll={({ currentTarget }) => setAt(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))}
+        onScroll={({ currentTarget }) => {
+          if (currentTarget.clientWidth) setAt(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))
+        }}
       >
         {game.shots.map((caption, index) => (
           <li key={caption}>
-            <img src={art(game.id, String(index + 1))} width={1600} height={game.shotHeight} alt={caption} loading={index ? 'lazy' : 'eager'} />
+            <img
+              src={art(game.id, String(index + 1))}
+              width={1600}
+              height={game.shotHeight}
+              alt={caption}
+              loading="lazy"
+              decoding="async"
+              fetchPriority="low"
+            />
           </li>
         ))}
       </ul>
@@ -97,7 +107,15 @@ function Showcase({ game }: { game: Game }) {
               onClick={show}
               onFocus={show}
             >
-              <img src={art(game.id, String(index + 1))} width={1600} height={game.shotHeight} alt="" loading="lazy" />
+              <img
+                src={art(game.id, String(index + 1))}
+                width={1600}
+                height={game.shotHeight}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                fetchPriority="low"
+              />
             </button>
           )
         })}
