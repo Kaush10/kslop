@@ -1,6 +1,6 @@
 import { API_BASE, type CloudSave, type GameId, type GameRecord, type SaveInfo, type SessionWithSaves, type User } from 'kslop/contract'
 import { useSyncExternalStore } from 'react'
-import { verifySave } from './standing'
+import { noteCloud, verifySave } from './standing'
 
 const API = import.meta.env.VITE_API_BASE ?? API_BASE
 
@@ -73,9 +73,9 @@ export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
   const userId = account.user!.id
   const key = etag ? `${userId}:${id}:${etag}` : null
   const cached = key ? saveCache.get(key) : undefined
-  if (cached) return cached
-  const save = (await (await call(`/api/saves/${id}`, 'GET', userId)).json()) as CloudSave
+  const save = cached ?? ((await (await call(`/api/saves/${id}`, 'GET', userId)).json()) as CloudSave)
   saveCache.set(`${userId}:${id}:${save.etag}`, save)
+  noteCloud(id, save)
   return save
 }
 

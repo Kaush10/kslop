@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import type { GameId, Json, KslopClient } from 'kslop'
-import { API, expect, expectNoSidewaysScroll, getSave, newName, putSave, signIn, SITE, STORE, test } from './player'
+import { API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 /** What NIGHTLINE 90 keeps in one key: the driver's progress, among settings and a ghost that never leave the device. */
 const progress = (stars: number) => ({
@@ -28,12 +28,22 @@ async function open(page: Page, game: GameId) {
   await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
 }
 
-const choose = (page: Page, save: unknown, name = 'backup.json') =>
-  page.locator('input[type=file]').setInputFiles({
-    name,
-    mimeType: 'application/json',
-    buffer: Buffer.from(typeof save === 'string' ? save : JSON.stringify(save, null, 2)),
-  })
+const jsonFile = (content: unknown, name = 'backup.json') => ({
+  name,
+  mimeType: 'application/json',
+  buffer: Buffer.from(typeof content === 'string' ? content : JSON.stringify(content, null, 2)),
+})
+const choose = (page: Page, save: unknown, name?: string) => page.getByLabel(/ save file$/).setInputFiles(jsonFile(save, name))
+const chooseBundle = (page: Page, bundle: unknown, name = 'kslop-saves-2026-12-25T10-30-00.json') =>
+  page.getByLabel('File with every save').setInputFiles(jsonFile(bundle, name))
+const incoming = (page: Page) => page.getByRole('region', { name: 'Saves to import' })
+const pick = (page: Page, name: string) => incoming(page).getByRole('checkbox', { name })
+
+/** Every game's place in the Library, reached the way a player leaves the Saves page. */
+async function library(page: Page) {
+  await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click()
+  return (name: string) => page.locator('.card').filter({ hasText: name })
+}
 
 async function exported(page: Page, name: string) {
   const [download] = await Promise.all([page.waitForEvent('download'), button(page, name).click()])
@@ -372,4 +382,337 @@ test('importing works from the keyboard, and Escape backs out one step at a time
   await expect(page.getByRole('status')).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toBeFocused()
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+})
+
+const RIDE = { 'fuhdev.ride.v1': { route: 4 }, 'fuhdev.slot': 0 }
+const JOURNEY = { zenith: { awakened: true }, forge: { awakened: true } }
+const bundleOf = (saves: Record<string, unknown>) => ({ exportedAt: '2026-12-25T10:30:00.000Z', saves })
+/** All that this browser keeps, but for the storefront's note of a cloud save it has read, which can come at any time. */
+const everything = (page: Page) =>
+  page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => !key.startsWith('kslop.cloud.'))))
+
+test('a file with every save brings them all back on an empty device, and the Library shows it', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', JOURNEY)
+  await keep(page, 'nightline90', DEVICE)
+  await keep(page, 'fuhdev.ride.v1', { route: 4 })
+  await keep(page, 'fuhdev.slot', 0)
+  await open(page, 'nightline-90')
+  const file = await exported(page, 'Export all saves')
+  await button(page, 'Sign out').click()
+  await expect(page.locator('.account')).toHaveAttribute('data-status', 'guest')
+  await page.evaluate(() => localStorage.clear())
+  await open(page, 'nightline-90')
+
+  await chooseBundle(page, file.text, file.name)
+  await expect(incoming(page)).toContainText(file.name)
+  await expect(incoming(page).getByRole('checkbox')).toHaveCount(3)
+  for (const [name, text] of [
+    ['NIGHTLINE 90', `3 of 48 stars, ${JSON.stringify(DEVICE).length} bytes (device)`],
+    ['Cyberworlds', `2 of 7 worlds, ${JSON.stringify(JOURNEY).length} bytes (cloud)`],
+    ['Fuh You Dev Tycoon', `Line 5 of 10, ${JSON.stringify(RIDE).length} bytes (device)`],
+  ] as const) {
+    await expect(pick(page, name)).toBeChecked()
+    await expect(pick(page, name)).toContainText(text)
+    await expect(pick(page, name)).toContainText('No save on this device yet')
+  }
+  await expectNoSidewaysScroll(page)
+  expect(await everything(page)).not.toHaveProperty('nightline90')
+
+  await button(page, 'Import 3 saves').dblclick()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Cyberworlds, Fuh You Dev Tycoon.')
+  await expect(incoming(page)).toHaveCount(0)
+  expect(await everything(page)).toMatchObject({
+    nightline90: JSON.stringify(DEVICE),
+    'cyberworlds.journey': JSON.stringify(JOURNEY),
+    'fuhdev.ride.v1': '{"route":4}',
+    'fuhdev.slot': '0',
+  })
+
+  const card = await library(page)
+  await expect(card('NIGHTLINE 90')).toContainText('3 of 48 stars')
+  await expect(card('Cyberworlds')).toContainText('2 of 7 worlds')
+  await expect(card('Fuh You Dev Tycoon')).toContainText('Line 5 of 10')
+})
+
+test('only the chosen games are imported, and replacing a save asks first', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(1), undefined, 2)
+  await keep(page, 'nightline90', DEVICE)
+  await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
+  await open(page, 'nightline-90')
+  const before = await everything(page)
+  await chooseBundle(page, bundleOf({
+    'nightline-90': { source: 'cloud', save: progress(2) },
+    cyberworlds: { source: 'device', save: JOURNEY },
+    fuhdev: { source: 'device', save: RIDE },
+  }))
+  await expect(incoming(page)).toContainText('Cloud saves stay as they are.')
+  await expect(pick(page, 'NIGHTLINE 90')).toContainText('Replaces 3 of 48 stars')
+
+  await pick(page, 'Cyberworlds').click()
+  await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
+  await button(page, 'Import 2 saves').click()
+  const confirm = page.getByRole('dialog', { name: 'Replace the NIGHTLINE 90 save on this device?' })
+  await expect(confirm).toContainText('NIGHTLINE 90 (3 of 48 stars')
+  await expect(confirm).not.toContainText('Cyberworlds')
+  await expect(confirm.getByRole('button', { name: 'Keep it' })).toBeFocused()
+  await expectNoSidewaysScroll(page)
+  await confirm.getByRole('button', { name: 'Keep it' }).click()
+  await expect(confirm).toHaveCount(0)
+  expect(await everything(page)).toEqual(before)
+
+  await pick(page, 'Cyberworlds').click()
+  await button(page, 'Import 3 saves').click()
+  await expect(page.getByRole('dialog', { name: 'Replace 2 saves on this device?' })).toContainText('Cyberworlds (1 of 7 worlds')
+  await button(page, 'Keep them').click()
+
+  await pick(page, 'Cyberworlds').click()
+  await button(page, 'Import 2 saves').click()
+  await button(page, 'Replace save').dblclick()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
+  // Settings belong to the device, and the best run is the same one, so its ghost stays too.
+  expect(await stored(page, 'nightline90')).toEqual({ ...progress(2), quality: 1, volume: 0.2, best: DEVICE.best })
+  expect(await stored(page, 'cyberworlds.journey')).toEqual({ zenith: { awakened: true } })
+  expect(await stored(page, 'fuhdev.ride.v1')).toEqual({ route: 4 })
+  expect((await getSave(page, 'nightline-90'))!.payload).toEqual(progress(1))
+  // The next launch asks, and replaces neither copy by itself.
+  expect(await play(page, 'nightline-90', 'nightline90')).toBe('conflict')
+  expect((await getSave(page, 'nightline-90'))!.payload).toEqual(progress(1))
+})
+
+test('a file with every save, imported signed out, leaves a save with the player it was kept for', async ({ page }) => {
+  await signIn(page, newName())
+  await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
+  await open(page, 'cyberworlds')
+  await button(page, 'Upload to cloud').click()
+  await expect(slot(page, 'Cyberworlds')).toContainText('Synced')
+  await button(page, 'Sign out').click()
+  await expect(page.locator('.account')).toHaveAttribute('data-status', 'guest')
+  await chooseBundle(page, bundleOf({ cyberworlds: { source: 'device', save: JOURNEY } }))
+  await button(page, 'Import 1 save').click()
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+
+  await signIn(page, newName())
+  expect(await play(page, 'cyberworlds', 'cyberworlds.journey')).toBe('conflict')
+  expect(await getSave(page, 'cyberworlds')).toBeNull()
+})
+
+test('files that hold no saves kslop can use are turned away and change nothing', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  const before = await everything(page)
+  const good = { source: 'device', save: progress(1) }
+  const refused = async (bundle: unknown, reason: RegExp) => {
+    await chooseBundle(page, bundleOf({ 'nightline-90': good }))
+    await expect(button(page, 'Import 1 save')).toBeVisible()
+    await expect(page.getByRole('alert')).toBeHidden()
+    await chooseBundle(page, bundle)
+    await expect(page.getByRole('alert')).toHaveText(reason)
+    await expect(incoming(page)).toHaveCount(0)
+  }
+  await refused('{"saves":', /could not be read as JSON/)
+  await refused(progress(1), /not a file from Export all saves.*Import JSON/)
+  await refused({ saves: [good] }, /not a file from Export all saves/)
+  await refused({ ...bundleOf({ 'nightline-90': good }), exportedAt: 'soon' }, /not a file from Export all saves/)
+  await refused(bundleOf({}), /no saves in this file/)
+  await refused(bundleOf({ 'nightline-90': good, tetris: good }), /a game that is not on kslop/)
+  await refused(bundleOf({ 'nightline-90': progress(1) }), /not a NIGHTLINE.90 save/)
+  await refused(bundleOf({ 'nightline-90': { source: 'device', save: { ...progress(1), notes: 'x'.repeat(256 * 1024) } } }), /NIGHTLINE.90 save is too large/)
+  await refused(' '.repeat(17 * 1024 * 1024), /file is too large/)
+  expect(await everything(page)).toEqual(before)
+})
+
+test('one bad save in a file is shown with the reason, and the others can still be imported', async ({ page }) => {
+  await page.goto(STORE)
+  await open(page, 'nightline-90')
+  await chooseBundle(page, { saves: { 'wirt-dash': { source: 'device', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } } })
+  await expect(pick(page, 'Wirt Dash')).toBeDisabled()
+  await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
+  await expect(pick(page, 'Wirt Dash')).toContainText('This is not a Wirt Dash save.')
+  await button(page, 'Import 1 save').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+  expect(await stored(page, 'night-shift.set.3')).toBeNull()
+})
+
+test('when any chosen save changes in another tab, none of the file is imported', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'cloud', save: progress(2) }, cyberworlds: { source: 'cloud', save: JOURNEY } }))
+  await button(page, 'Import 2 saves').click()
+  const elsewhere = { zenith: { awakened: true } }
+  await keep(page, 'cyberworlds.journey', elsewhere)
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('alert')).toContainText('nothing was replaced')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await stored(page, 'nightline90')).toEqual(DEVICE)
+  expect(await stored(page, 'cyberworlds.journey')).toEqual(elsewhere)
+
+  // The page now shows both as they are, so the same choice asks about both.
+  await expect(pick(page, 'Cyberworlds')).toContainText('Replaces 1 of 7 worlds')
+  await button(page, 'Import 2 saves').click()
+  await button(page, 'Replace saves').click()
+  await expect(page.getByRole('status')).toContainText('Imported to this device')
+  expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
+})
+
+test('a file that does not fit in this browser leaves every save as it was', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(3), undefined, 2)
+  await open(page, 'nightline-90')
+  await button(page, 'Restore from cloud').click()
+  await expect(slot(page, 'NIGHTLINE 90')).toContainText('Synced')
+  await page.evaluate(() => {
+    // Leaves less room than the second save needs.
+    for (let size = 1024 * 1024, n = 0; size > 32 * 1024; n++) {
+      try {
+        localStorage.setItem(`filler${n}`, 'x'.repeat(size))
+      } catch {
+        size /= 2
+      }
+    }
+  })
+  const before = await everything(page)
+  await chooseBundle(page, bundleOf({
+    'nightline-90': { source: 'cloud', save: progress(2) },
+    fuhdev: { source: 'cloud', save: { 'fuhdev.ride.v1': { route: 4, log: 'x'.repeat(200 * 1024) } } },
+  }))
+  await button(page, 'Import 2 saves').click()
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('alert')).toContainText('nothing has changed')
+  expect(await everything(page)).toEqual(before)
+
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key)
+  })
+  await button(page, 'Replace save').click()
+  await expect(page.getByText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')).toBeVisible()
+})
+
+test('a file with every save, opened under one game, gives that game its own save', async ({ page }) => {
+  await page.goto(STORE)
+  await open(page, 'cyberworlds')
+  await choose(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
+  const preview = page.getByRole('region', { name: 'Save to import' })
+  await expect(preview).toContainText('2 of 7 worlds')
+  await expect(preview).toContainText('Only the Cyberworlds save is taken from this file.')
+  await button(page, 'Import save').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
+  expect(await stored(page, 'fuhdev.ride.v1')).toBeNull()
+
+  await slot(page, 'Wirt Dash').click()
+  await choose(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY } }))
+  await expect(page.getByRole('alert')).toHaveText(/no Wirt Dash save in this file\. Import bundle/)
+})
+
+test('choosing from a file works from the keyboard, and Escape backs out one step at a time', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await page.goto(STORE)
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  const bundle = bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } })
+  const pickFile = async () => {
+    await button(page, 'Import bundle').focus()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
+    await chooser.setFiles(jsonFile(bundle))
+    await expect(button(page, 'Import 2 saves')).toBeFocused()
+  }
+  await pickFile()
+  await page.keyboard.press('Escape')
+  await expect(incoming(page)).toHaveCount(0)
+  await expect(button(page, 'Import bundle')).toBeFocused()
+
+  await pickFile()
+  await page.keyboard.press('ArrowUp')
+  await expect(pick(page, 'Cyberworlds')).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
+  await page.keyboard.press('ArrowUp')
+  await expect(pick(page, 'NIGHTLINE 90')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(pick(page, 'NIGHTLINE 90')).not.toBeChecked()
+  await expect(button(page, 'Import 0 saves')).toBeDisabled()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await expect(button(page, 'Import 1 save')).toBeFocused()
+
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Keep it')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(button(page, 'Import 1 save')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90.')
+  await expect(button(page, 'Import bundle')).toBeFocused()
+  await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+})
+
+test('the Library follows an import, a restore and a delete, whatever the last session said', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(1), undefined, 2)
+  await postStats(page, 'nightline-90', { label: '3 of 48 stars', progress: 3 / 48 })
+  await keep(page, 'nightline90', DEVICE)
+  await keep(page, 'kslop.play.nightline-90', { lastPlayedAt: Date.now() - 60_000, sessions: 1, summary: { label: '3 of 48 stars' } })
+  const shows = async (label: string | null) => {
+    const card = (await library(page))('NIGHTLINE 90')
+    const check = () => (label ? expect(card).toContainText(label) : expect(card).not.toContainText('stars'))
+    await check()
+    await page.reload()
+    await expect(page.locator('.me')).toContainText('player-')
+    await check()
+  }
+
+  await open(page, 'nightline-90')
+  await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'device', save: progress(2) } }))
+  await button(page, 'Import 1 save').click()
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('status')).toContainText('Imported')
+  await shows('2 of 48 stars')
+
+  await open(page, 'nightline-90')
+  await button(page, 'Restore from cloud').click()
+  await button(page, 'Replace save').click()
+  await expect(slot(page, 'NIGHTLINE 90')).toContainText('Synced')
+  await shows('1 of 48 stars')
+
+  await open(page, 'nightline-90')
+  await tab(page, /This device/).click()
+  await button(page, 'Delete from this device').click()
+  await button(page, 'Delete save').click()
+  await expect(tab(page, /This device/)).toContainText('No save')
+  await shows('1 of 48 stars')
+
+  await open(page, 'nightline-90')
+  await button(page, 'Delete cloud save').click()
+  await button(page, 'Delete save').click()
+  await expect(slot(page, 'NIGHTLINE 90')).toContainText('No save yet')
+  await shows(null)
+})
+
+test('the Library shows what was played on another device since this one last synced', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(1), undefined, 2)
+  await open(page, 'nightline-90')
+  await button(page, 'Restore from cloud').click()
+  await expect(slot(page, 'NIGHTLINE 90')).toContainText('Synced')
+  await putSave(page, 'nightline-90', progress(3), (await getSave(page, 'nightline-90'))!.etag, 2)
+  await postStats(page, 'nightline-90', { label: '3 of 48 stars', progress: 3 / 48 })
+  await page.goto(STORE)
+  await expect(page.locator('.card').filter({ hasText: 'NIGHTLINE 90' })).toContainText('3 of 48 stars')
+})
+
+test('the Library knows the last session here before the API has heard of it', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(3), undefined, 2)
+  await keep(page, 'kslop.play.nightline-90', { lastPlayedAt: Date.now(), sessions: 1, summary: { label: '3 of 48 stars' } })
+  await page.goto(STORE)
+  await expect(page.locator('.card').filter({ hasText: 'NIGHTLINE 90' })).toContainText('3 of 48 stars')
 })

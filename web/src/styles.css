@@ -1012,6 +1012,69 @@ kbd {
   white-space: nowrap;
 }
 
+.saves > .strip {
+  margin-top: 20px;
+}
+
+.picks {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 6px;
+}
+
+.picks + .keys {
+  margin-left: auto;
+}
+
+.picks button {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: 2px 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ash);
+}
+
+.picks button:disabled {
+  cursor: default;
+}
+
+.picks button:disabled span {
+  grid-column: 3 / -1;
+  color: var(--warn);
+}
+
+.picks strong {
+  color: var(--bone);
+  font-size: 16px;
+}
+
+.picks :disabled strong,
+.picks [aria-checked='false'] strong {
+  color: var(--slate);
+}
+
+.picks button::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 2px var(--slate);
+}
+
+.picks [aria-checked='true'] {
+  background: var(--plate);
+}
+
+.picks [aria-checked='true']::before {
+  background: var(--bone) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3.5 3.5L15 6.5' fill='none' stroke='%230b0d0f' stroke-width='2.4'/%3E%3C/svg%3E");
+  box-shadow: none;
+}
+
 .confirm {
   width: min(460px, 100vw - 40px);
   margin: auto;
@@ -1580,7 +1643,30 @@ kbd {
   }
 
   .strip .key {
+    flex: 1;
     padding: 0 10px;
+  }
+
+  .saves > header .key {
+    flex: 1;
+    padding: 0 12px;
+  }
+
+  .saves > header .keys {
+    flex-basis: 100%;
+  }
+
+  .picks button {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+
+  .picks button::before {
+    grid-row: span 3;
+  }
+
+  .picks button span,
+  .picks button:disabled span {
+    grid-column: 2;
   }
 
   .confirm .key {
