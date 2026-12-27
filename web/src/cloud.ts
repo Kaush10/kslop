@@ -1,5 +1,14 @@
 import type { CloudSave, GameId, SaveInfo } from 'kslop/contract'
-import { API, call, getAccount, refresh, saveReads, setGuest } from './account'
+import { API, call, getAccount, onAccountChange, refresh, setGuest } from './account'
+
+/** Each listed copy owns its in-flight or completed read until the session or version changes. */
+const saveReads = new Map<GameId, { etag?: string; read?: Promise<CloudSave> }>()
+
+onAccountChange((prev, next) => {
+  for (const id of saveReads.keys()) {
+    if (prev.user?.id !== next.user?.id || prev.games[id]?.save?.etag !== next.games[id]?.save?.etag) saveReads.delete(id)
+  }
+})
 
 let signInNotice: string | null | undefined
 

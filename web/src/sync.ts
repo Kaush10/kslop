@@ -5,7 +5,7 @@ import { currentUser, refresh } from './account'
 import type { Game } from './catalog'
 import { bytesOf, cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
 import { fetchSave, putSave } from './cloud'
-import { type DeviceSave, noteName, readDeviceSave, type Standing, type Standings } from './standing'
+import { type DeviceSave, noteName, parsedDeviceSave, readDeviceSave, type Standing, type Standings } from './standing'
 
 export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)
 
@@ -53,11 +53,18 @@ const ACCEPTS: Record<GameId, (save: Fields) => boolean> = {
     )
   },
   'wirt-dash'(save) {
-    const tables = WIRT_RECORDS.filter((name) => name in save).map((name) => save[name])
-    return (
-      (tables.length > 0 || typeof save.legacyTrack === 'number') &&
-      tables.every((table) => isRecord(table) && Object.keys(table).every((track) => /^(?:[1-9]|10)$/.test(track)))
-    )
+    let any = false
+    for (let i = 0; i < WIRT_RECORDS.length; i++) {
+      const name = WIRT_RECORDS[i]!
+      if (!(name in save)) continue
+      const table = save[name]
+      if (!isRecord(table)) return false
+      for (const track of Object.keys(table)) {
+        if (!/^(?:[1-9]|10)$/.test(track)) return false
+      }
+      any = true
+    }
+    return any || typeof save.legacyTrack === 'number'
   },
 }
 
@@ -66,7 +73,8 @@ export function check(game: Game, save: unknown): Backup | string | null {
   if (!isRecord(save) || !ACCEPTS[game.id](save)) return null
   const text = JSON.stringify(save)
   const bytes = bytesOf(text)
-  const shared = game.id === 'nightline-90' && isRecord(save.best) && 'replay' in save.best ? bytesOf(withoutGhost(save)) : bytes
+  const shared =
+    bytes > MAX_SAVE_BYTES && game.id === 'nightline-90' && isRecord(save.best) && 'replay' in save.best ? bytesOf(withoutGhost(save)) : bytes
   if (bytes > MAX_FILE_BYTES || shared > MAX_SAVE_BYTES) return tooLarge(`${game.name} save`)
   return { game, save, text, bytes, progress: game.progress(save) }
 }
@@ -88,13 +96,17 @@ export async function readBackup(game: Game, file: File): Promise<(Backup & { bu
 /** Puts a save over the one here. Settings that the new one does not carry stay, and so does the ghost of the same best run. */
 function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
   if (!device || !hasSettings(game.id)) return save
-  const here = JSON.parse(device.text) as Fields
-  const settings = Object.entries(here).filter(([field]) => isSetting(game.id, field))
-  const next = { ...Object.fromEntries(settings), ...save }
-  const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
-  if (game.id === 'nightline-90' && ours?.replay && theirs && !theirs.replay && typeof ours.score === 'number' && ours.score === theirs.score) {
-    next.best = { ...theirs, replay: ours.replay }
+  const here = parsedDeviceSave(device) ?? (JSON.parse(device.text) as Fields)
+  let settings: Fields | undefined
+  for (const field in here) {
+    if (Object.hasOwn(here, field) && isSetting(game.id, field)) (settings ??= Object.create(null) as Fields)[field] = here[field]
   }
+  const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
+  const keepReplay =
+    game.id === 'nightline-90' && !!ours?.replay && !!theirs && !theirs.replay && typeof ours.score === 'number' && ours.score === theirs.score
+  if (!settings && !keepReplay) return save
+  const next: Fields = settings ? { ...settings, ...save } : { ...save }
+  if (keepReplay) next.best = { ...theirs, replay: ours!.replay }
   return next
 }
 

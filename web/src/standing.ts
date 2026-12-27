@@ -30,6 +30,7 @@ const deviceCache = new Map<GameId, { raw: string | null; raws: (string | null)[
 const parsedDevices = new WeakMap<DeviceSave, Record<string, unknown>>()
 const noteCache = new Map<string, Memo<SyncNote | null>>()
 const playCache = new Map<GameId, Memo<PlayStats | null>>()
+const launchCache = new Map<GameId, Memo<number>>()
 
 export const parsedDeviceSave = (device: DeviceSave) => parsedDevices.get(device)
 
@@ -41,8 +42,8 @@ function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (
   return value
 }
 
-// A stored integer can still fall outside the range of a JavaScript Date.
-const localTime = (time: number) => new Date(time).getTime() || 0
+// A stored integer can still fall outside the range of a JavaScript Date (±8.64e15 ms).
+const localTime = (time: number) => (Math.abs(time) <= 8.64e15 ? Math.trunc(time) || 0 : 0)
 
 export const readCachedNote = (saveKey: string) => memo(noteCache, saveKey, readRaw(noteKey(saveKey)), (raw) => {
   const note = parseNoteRaw(raw)
@@ -182,29 +183,27 @@ function freshness({ status }: Account, device: DeviceSave | null, cloud: Listed
   return [status === 'guest' ? 'off' : 'warn', 'Local only']
 }
 
-const launchKey = (id: GameId) => `kslop.launched.${id}`
+const LAUNCH_KEYS = Object.fromEntries(GAMES.map((game) => [game.id, `kslop.launched.${game.id}`])) as Record<GameId, string>
+const PLAY_KEYS = Object.fromEntries(GAMES.map((game) => [game.id, playKey(game.id)])) as Record<GameId, string>
 
 /** The storefront's own note of the last launch, for games that do not report their sessions yet. */
 export function noteLaunch(id: GameId): void {
   try {
-    localStorage.setItem(launchKey(id), String(Date.now()))
+    localStorage.setItem(LAUNCH_KEYS[id], String(Date.now()))
   } catch {}
 }
 
-export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), playKey(game.id), launchKey(game.id)].flat()))
+export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), PLAY_KEYS[game.id], LAUNCH_KEYS[game.id]].flat()))
 
-function readLaunch(id: GameId): number {
-  try {
-    const time = Number(localStorage.getItem(launchKey(id)))
-    return Number.isSafeInteger(time) ? localTime(time) : 0
-  } catch {
-    return 0
-  }
+const parseLaunch = (raw: string | null): number => {
+  if (raw === null) return 0
+  const time = Number(raw)
+  return Number.isSafeInteger(time) ? localTime(time) : 0
 }
 
+const readLaunch = (id: GameId) => memo(launchCache, id, readRaw(LAUNCH_KEYS[id]), parseLaunch)
+
 const dateFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' })
-const exactFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
-export const exact = (time: number) => exactFormat.format(time)
 
 const unit = (n: number, name: string) => `${n} ${name}${n === 1 ? '' : 's'} ago`
 

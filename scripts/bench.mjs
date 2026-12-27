@@ -88,10 +88,26 @@ Object.assign(globalThis, {
 });
 `
 
+const cssInlinePlugin = {
+  name: 'css-inline',
+  setup(build) {
+    build.onResolve({ filter: /\.css\?inline$/ }, (args) => ({
+      path: join(args.resolveDir, args.path.replace(/\?inline$/, '')),
+      namespace: 'css-inline',
+    }))
+    build.onLoad({ filter: /.*/, namespace: 'css-inline' }, (args) => ({
+      contents: readFileSync(args.path, 'utf8'),
+      loader: 'text',
+    }))
+  },
+}
+
 async function buildHotpathBundle(srcDir, outFile) {
   const hasCheckSave = existsSync(join(srcDir, 'web/src/check-save.ts'))
   const hasCheck = existsSync(join(srcDir, 'web/src/check.ts'))
   const hasNav = existsSync(join(srcDir, 'web/src/nav.ts'))
+  const hasDiff = existsSync(join(srcDir, 'web/src/Diff.tsx'))
+  const hasExactInStanding = readFileSync(join(srcDir, 'web/src/standing.ts'), 'utf8').includes('export const exact')
   const checkImport = hasCheckSave
     ? `import { checkSave } from './web/src/check-save.ts'\nimport { cloudText } from './web/src/check.ts'`
     : hasCheck
@@ -100,15 +116,23 @@ async function buildHotpathBundle(srcDir, outFile) {
   const navImport = hasNav
     ? `import { distance, moveFocus, moveToEnd } from './web/src/nav.ts'`
     : `import { distance, listenForKeys, moveFocus } from './web/src/focus.ts'`
+  const diffImport = hasDiff ? `import { changes } from './web/src/Diff.tsx'` : ''
+  const exactImport = hasExactInStanding
+    ? `import { ago, allStandings, exact, readDeviceSave } from './web/src/standing.ts'`
+    : `import { ago, allStandings, readDeviceSave } from './web/src/standing.ts'\nimport { exact } from './web/src/export.ts'`
   const contents = `
 import { etagOf } from 'kslop/contract'
 import { noteKey } from 'kslop/storage'
 import { GAMES } from './web/src/catalog.ts'
 import { lastPlayed } from './web/src/Activity.tsx'
-import { ago, allStandings, readDeviceSave } from './web/src/standing.ts'
+import { readBundle } from './web/src/BundlePanel.tsx'
+import { check, importBackups } from './web/src/sync.ts'
+import { refresh } from './web/src/account.ts'
+${exactImport}
 ${checkImport}
 ${navImport}
-export { GAMES, ago, allStandings, checkSave, cloudText, distance, etagOf, lastPlayed, moveFocus, noteKey, readDeviceSave ${hasNav ? ', moveToEnd' : ', listenForKeys'} }
+${diffImport}
+export { GAMES, ago, allStandings, check, checkSave, cloudText, distance, etagOf, exact, importBackups, lastPlayed, moveFocus, noteKey, readBundle, readDeviceSave, refresh ${hasNav ? ', moveToEnd' : ', listenForKeys'} ${hasDiff ? ', changes' : ''} }
 `
   await build({
     stdin: { contents, resolveDir: srcDir, loader: 'ts' },
@@ -118,6 +142,7 @@ export { GAMES, ago, allStandings, checkSave, cloudText, distance, etagOf, lastP
     format: 'esm',
     jsx: 'automatic',
     packages: 'external',
+    plugins: [cssInlinePlugin],
     loader: { '.svg': 'dataurl' },
     define: { 'import.meta.env.BASE_URL': '"/kslop/"', 'import.meta.env.VITE_API_BASE': 'undefined', 'import.meta.env.VITE_MOCK_AUTH': 'undefined' },
     alias: aliasFor(srcDir),
@@ -293,11 +318,56 @@ async function runInterleavedCompare(ref) {
 
     // Records: nightline synced, wirt synced, fuhdev local-synced, cyberworlds cloud-newer (same byte length to test double-hash!)
     const records = [
-      { gameId: 'nightline-90', save: { schemaVersion: 2, updatedAt: NOW - 120_000, etag: nlTag, bytes: nlCloud.length, progress: { label: '32 of 48 stars', progress: 32 / 48 } }, stats: null },
-      { gameId: 'wirt-dash', save: { schemaVersion: 3, updatedAt: NOW - 600_000, etag: wirtTag, bytes: wirtCloud.length, progress: { label: '8 of 10 tracks', progress: 0.8 } }, stats: null },
-      { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: NOW - 3_600_000, etag: fuhTag, bytes: fuhJson.length, progress: { label: 'Line 8 of 10', progress: 0.7 } }, stats: null },
-      { gameId: 'cyberworlds', save: { schemaVersion: 1, updatedAt: NOW - 86_400_000, etag: cwCloudNewerTag, bytes: cwCloudNewerJson.length, progress: { label: '6 of 7 worlds', progress: 6 / 7 } }, stats: null },
+      { gameId: 'nightline-90', save: { schemaVersion: 2, updatedAt: NOW - 120_000, etag: nlTag, bytes: nlCloud.length, progress: { label: '32 of 48 stars', progress: 32 / 48 } }, stats: { lastPlayedAt: NOW - 18 * 60_000, sessions: 12, summary: { label: '32 of 48 stars', progress: 32 / 48 } } },
+      { gameId: 'wirt-dash', save: { schemaVersion: 3, updatedAt: NOW - 600_000, etag: wirtTag, bytes: wirtCloud.length, progress: { label: '8 of 10 tracks', progress: 0.8 } }, stats: { lastPlayedAt: NOW - 2 * 3_600_000, sessions: 21, summary: { label: '8 of 10 tracks', progress: 0.8 } } },
+      { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: NOW - 3_600_000, etag: fuhTag, bytes: fuhJson.length, progress: { label: 'Line 8 of 10', progress: 0.7 } }, stats: { lastPlayedAt: NOW - 30 * 3_600_000, sessions: 6, summary: { label: 'Line 8 of 10', progress: 0.7 } } },
+      { gameId: 'cyberworlds', save: { schemaVersion: 1, updatedAt: NOW - 86_400_000, etag: cwCloudNewerTag, bytes: cwCloudNewerJson.length, progress: { label: '6 of 7 worlds', progress: 6 / 7 } }, stats: { lastPlayedAt: NOW - 4 * 86_400_000, sessions: 15, summary: { label: '6 of 7 worlds', progress: 6 / 7 } } },
     ]
+
+    // Deterministic Wave 7 Save Diff pairs (large saves with realistic sparse edits + array-heavy cap case).
+    const diffNlCloud = makeNightline(false)
+    const diffNlDevice = structuredClone(diffNlCloud)
+    diffNlDevice.career.credits = 49800
+    diffNlDevice.career.stars['dist-15'] = 3
+    diffNlDevice.career.stars['dist-16'] = 2
+    diffNlDevice.career.history[120].score += 500
+    diffNlDevice.career.history[399].clean = !diffNlDevice.career.history[399].clean
+    diffNlDevice.career.history.push({ run: 400, score: 19999, dist: 'dist-0', clean: true })
+    delete diffNlDevice.best.topMph
+
+    const diffWirtCloud = makeWirt()
+    const diffWirtDevice = structuredClone(diffWirtCloud)
+    diffWirtDevice.best['3'] = 42.95
+    diffWirtDevice.scores['8'] = 1520
+    diffWirtDevice.splits['5'][22] = 28.5
+    diffWirtDevice.splits['8'].push(51.25)
+
+    const diffCwCloud = makeCyberworlds()
+    const diffCwDevice = structuredClone(diffCwCloud)
+    diffCwDevice.veil.awakened = true
+    diffCwDevice.veil.beacons[48].lit = true
+    diffCwDevice.nexus.beacons.push({ id: 50, lit: true })
+
+    const diffArrCloud = Array.from({ length: 12000 }, (_, i) => (i % 19 === 0 ? i + 1 : i))
+    const diffArrDevice = Array.from({ length: 12000 }, (_, i) => i)
+
+    // Deterministic 4-game BundlePanel input (341 KiB) + guest fetch stub for importBackups.
+    const bundleObj = {
+      exportedAt: '2026-12-25T10:30:00.000Z',
+      saves: {
+        'nightline-90': { source: 'device', save: makeNightline(true) },
+        'wirt-dash': { source: 'cloud', save: makeWirt() },
+        fuhdev: { source: 'device', save: makeFuhdev() },
+        cyberworlds: { source: 'cloud', save: makeCyberworlds() },
+      },
+    }
+    const bundleJson = JSON.stringify(bundleObj)
+    const bundleFile = new File([bundleJson], 'kslop-saves-bench.json', { type: 'application/json' })
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async () => Response.json({ authenticated: false })
+    await baseMod.refresh()
+    await headMod.refresh()
+    globalThis.fetch = origFetch
 
     const makeAccount = async (mod) => {
       const checked = await Promise.all(records.map((r) => mod.checkSave(r, 'u1')))
@@ -474,9 +544,119 @@ async function runInterleavedCompare(ref) {
           return summary
         },
       },
+      ...(baseMod.changes && headMod.changes
+        ? [
+            {
+              name: 'Wave 7 Diff changes() large saves (3 games, sparse edits) x30',
+              iters: 30,
+              async run(mod) {
+                let last
+                for (let i = 0; i < 30; i++) {
+                  const nl = mod.changes(diffNlCloud, diffNlDevice)
+                  const wd = mod.changes(diffWirtCloud, diffWirtDevice)
+                  const cw = mod.changes(diffCwCloud, diffCwDevice)
+                  last = { nl, wd, cw }
+                }
+                return last
+              },
+            },
+            {
+              name: 'Wave 7 Diff changes() large arrays + 200-row cap x60',
+              iters: 60,
+              async run(mod) {
+                let last
+                for (let i = 0; i < 60; i++) {
+                  const arr = mod.changes(diffArrCloud, diffArrDevice)
+                  const same = mod.changes(diffNlCloud, diffNlCloud)
+                  last = { arrLen: arr.length, first: arr[0], last: arr.at(-1), sameLen: same.length }
+                }
+                return last
+              },
+            },
+          ]
+        : []),
+      {
+        name: 'Wave 7 Session history + Activity (standing + sessions + exact + ago) x200',
+        iters: 200,
+        async run(mod, acct) {
+          let out
+          for (let i = 0; i < 200; i++) {
+            const st = mod.allStandings(acct)
+            const lp = mod.lastPlayed(st, false)
+            const cards = mod.GAMES.map((g) => {
+              const s = st[g.id]
+              return {
+                id: g.id,
+                sessions: s.sessions,
+                last: s.lastPlayedAt ? mod.ago(s.lastPlayedAt, NOW) : 'Not yet',
+                exactLast: s.lastPlayedAt ? mod.exact(s.lastPlayedAt) : '',
+                exactCloud: s.cloud ? mod.exact(s.cloud.updatedAt) : '',
+                sync: s.sync,
+                light: s.light,
+              }
+            })
+            out = { lp: lp?.id, cards }
+          }
+          return out
+        },
+      },
+      {
+        name: 'Wave 7 BundlePanel readBundle() (4-game 341 KiB bundle) x10',
+        iters: 10,
+        async run(mod) {
+          let last
+          for (let i = 0; i < 10; i++) {
+            const res = await mod.readBundle(bundleFile)
+            if (typeof res === 'string') throw new Error(res)
+            last = {
+              exportedAt: res.exportedAt,
+              entries: res.entries.map(({ game, source, read }) =>
+                typeof read === 'string'
+                  ? { id: game.id, err: read }
+                  : { id: game.id, source, bytes: read.bytes, progress: read.progress },
+              ),
+            }
+          }
+          return last
+        },
+      },
+      {
+        name: 'Wave 7 BundlePanel check() + importBackups() (4-game commit over existing saves) x8',
+        iters: 8,
+        async run(mod) {
+          const prevFetch = globalThis.fetch
+          globalThis.fetch = async () => Response.json({ authenticated: false })
+          let snapshot
+          try {
+            const guestAcct = { status: 'guest', user: null, games: {} }
+            for (let i = 0; i < 8; i++) {
+              seedStore(mod)
+              seedNotes()
+              const st = mod.allStandings(guestAcct)
+              const backups = mod.GAMES.map((game) => {
+                const entry = bundleObj.saves[game.id]
+                const checked = mod.check(game, entry.save)
+                if (!checked || typeof checked === 'string') throw new Error(`check failed for ${game.id}`)
+                return checked
+              })
+              const ok = await mod.importBackups(backups, null, st)
+              if (!ok) throw new Error('importBackups returned false')
+              snapshot = mod.GAMES.map((game) => {
+                const dev = mod.readDeviceSave(game)
+                return { id: game.id, len: dev?.text.length ?? 0, progress: dev?.progress ?? null, owner: dev?.owner ?? null }
+              })
+            }
+            seedStore(mod)
+            seedNotes()
+            return snapshot
+          } finally {
+            globalThis.fetch = prevFetch
+          }
+        },
+      },
     ]
 
-    const RUNS = 7
+    const RUNS = 9
     const [l1, l5, l15] = loadavg()
     console.log(`=== INTERLEAVED A/B BENCHMARK (${ref} vs working tree, ${RUNS} alternating runs/side) ===`)
     console.log(`Host: ${cpus().length} cores, loadavg=${l1.toFixed(2)} ${l5.toFixed(2)} ${l15.toFixed(2)}\n`)
@@ -518,6 +698,8 @@ async function runInterleavedCompare(ref) {
       const sB = sort(timesB)
       const medA = sA[Math.floor(sA.length / 2)]
       const medB = sB[Math.floor(sB.length / 2)]
+      const p95A = sA[Math.min(sA.length - 1, Math.floor(sA.length * 0.95))]
+      const p95B = sB[Math.min(sB.length - 1, Math.floor(sB.length * 0.95))]
       const speedup = medA / medB
       const pct = ((medA - medB) / medA) * 100
 
@@ -529,8 +711,8 @@ async function runInterleavedCompare(ref) {
       if (ckA !== ckB) errors++
 
       console.log(w.name)
-      console.log(`  base (${ref}): median=${medA.toFixed(3)}ms  range=${sA[0].toFixed(3)}..${sA.at(-1).toFixed(3)}ms`)
-      console.log(`  head (work):   median=${medB.toFixed(3)}ms  range=${sB[0].toFixed(3)}..${sB.at(-1).toFixed(3)}ms`)
+      console.log(`  base (${ref}): median=${medA.toFixed(3)}ms  p95=${p95A.toFixed(3)}ms  range=${sA[0].toFixed(3)}..${sA.at(-1).toFixed(3)}ms`)
+      console.log(`  head (work):   median=${medB.toFixed(3)}ms  p95=${p95B.toFixed(3)}ms  range=${sB[0].toFixed(3)}..${sB.at(-1).toFixed(3)}ms`)
       console.log(`  delta: ${pct >= 0 ? '-' : '+'}${Math.abs(pct).toFixed(1)}% (${speedup.toFixed(2)}x)  checksum: ${parity}`)
       if (outA && typeof outA === 'object' && 'rectReads' in outA) {
         console.log(`  DOM getBoundingClientRect calls: ${outA.rectReads} -> ${outB.rectReads} (${(((outA.rectReads - outB.rectReads) / outA.rectReads) * 100).toFixed(1)}% fewer)`)
@@ -701,7 +883,8 @@ import { lastPlayed } from './web/src/Activity.tsx'
 import { cloudText, isSetting } from './web/src/check.ts'
 import { checkSave } from './web/src/check-save.ts'
 import { distance } from './web/src/nav.ts'
-import { ago, allStandings } from './web/src/standing.ts'
+import { changes } from './web/src/Diff.tsx'
+${readFileSync(join(ROOT, 'web/src/standing.ts'), 'utf8').includes('export const exact') ? "import { ago, allStandings, exact } from './web/src/standing.ts'" : "import { ago, allStandings } from './web/src/standing.ts'\nimport { exact } from './web/src/export.ts'"}
 import { readBundle } from './web/src/BundlePanel.tsx'
 import { importBackups } from './web/src/sync.ts'
 import { refresh } from './web/src/account.ts'
@@ -787,6 +970,19 @@ await bench('Web focus distance() x10000', () => {
   return s
 }, 5, 40)
 
+const diffCloud = makeNightline(false)
+const diffDevice = structuredClone(diffCloud)
+diffDevice.career.credits = 49800
+diffDevice.career.history[120].score += 500
+diffDevice.career.history.push({ run: 400, score: 19999, dist: 'dist-0', clean: true })
+await bench('Web Diff changes() (400-run nightline save)', () => changes(diffCloud, diffDevice), 5, 40)
+await bench('Web Session history exact() + ago() x200', () => {
+  for (let i = 0; i < 200; i++) {
+    exact(now - 180_000)
+    ago(now - 180_000, now)
+  }
+}, 5, 40)
+
 const bundleFile = new File([bundleJson], 'kslop-saves-bench.json', { type: 'application/json' })
 await bench('Web readBundle (4-game 341 KiB bundle)', async () => {
   const res = await readBundle(bundleFile)
@@ -831,6 +1027,7 @@ try {
     format: 'esm',
     jsx: 'automatic',
     packages: 'external',
+    plugins: [cssInlinePlugin],
     banner: { js: setupBanner },
     loader: { '.svg': 'dataurl' },
     define: { 'import.meta.env.BASE_URL': '"/kslop/"', 'import.meta.env.VITE_API_BASE': 'undefined', 'import.meta.env.VITE_MOCK_AUTH': 'undefined' },

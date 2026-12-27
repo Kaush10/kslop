@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { API, expect, getSave, newName, putSave, signIn, STORE, test } from './player'
+import { agree, API, expect, getSave, keep, newName, putSave, shifted, signIn, STORE, test, watchShifts } from './player'
 
 const GAME = `${STORE}a-game/`
 
@@ -16,6 +16,8 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const entryJs = files.find((name) => /^index-.*\.js$/.test(name))
   const previewJs = files.find((name) => /^Preview-.*\.js$/.test(name))
   const bundleJs = files.find((name) => /^BundlePanel-.*\.js$/.test(name))
+  const diffJs = files.find((name) => /^Diff-.*\.js$/.test(name))
+  const shortcutsJs = files.find((name) => /^Shortcuts-.*\.js$/.test(name))
   const savesJs = files.find((name) => /^Saves-.*\.js$/.test(name))
   const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
   const supportJs = files.find((name) => /^Support-.*\.js$/.test(name))
@@ -25,6 +27,8 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(entryJs).toBeTruthy()
   expect(previewJs).toBeTruthy()
   expect(bundleJs).toBeTruthy()
+  expect(diffJs).toBeTruthy()
+  expect(shortcutsJs).toBeTruthy()
   expect(savesJs).toBeTruthy()
   expect(gameJs).toBeTruthy()
   expect(supportJs).toBeTruthy()
@@ -33,9 +37,12 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
 
   const entryJsBuf = readFileSync(join(assetsDir, entryJs!))
   const entryCssBuf = readFileSync(join(assetsDir, entryCss!))
-  expect(entryJsBuf.length).toBeLessThanOrEqual(235 * 1024)
-  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(74 * 1024)
+  expect(entryJsBuf.length).toBeLessThanOrEqual(230 * 1024)
+  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(72 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, savesJs!)), { level: 9 }).length).toBeLessThanOrEqual(8 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, diffJs!)), { level: 9 }).length).toBeLessThanOrEqual(2 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, shortcutsJs!)), { level: 9 }).length).toBeLessThanOrEqual(1.5 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, bundleJs!)), { level: 9 }).length).toBeLessThanOrEqual(2 * 1024)
   expect(gzipSync(entryCssBuf, { level: 9 }).length).toBeLessThanOrEqual(6 * 1024)
 
   for (const id of ['nightline-90', 'cyberworlds', 'fuhdev', 'wirt-dash']) {
@@ -49,8 +56,12 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${previewJs}"`)
   expect(page('saves')).not.toContain(bundleJs!)
+  expect(page('saves')).not.toContain(diffJs!)
+  expect(page('saves')).not.toContain(shortcutsJs!)
   expect(page('support')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${supportJs}"`)
   expect(page('')).not.toContain('modulepreload')
+  expect(page('')).not.toContain(diffJs!)
+  expect(page('')).not.toContain(shortcutsJs!)
 })
 
 test('storefront routes avoid hero over-fetching, redundant API round-trips, and layout shifts', async ({ page, browserName, viewport }) => {
@@ -60,6 +71,7 @@ test('storefront routes avoid hero over-fetching, redundant API round-trips, and
   await signIn(page, newName())
   await putSave(page, 'nightline-90', syncedSave)
   await putSave(page, 'cyberworlds', cloudOnlySave)
+  await page.goto('about:blank')
 
   await page.addInitScript((saveText) => {
     localStorage.setItem('nightline90', saveText)
@@ -188,7 +200,7 @@ test('lazy chunk transitions stay warm across Library, GameView, and Saves while
   await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Saves' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
-  expect(fetched.filter((path) => /\/(GameView|Saves|BundlePanel)-/.test(path))).toEqual([])
+  expect(fetched.filter((path) => /\/(GameView|Saves|BundlePanel|Diff|Shortcuts)-/.test(path))).toEqual([])
 
   // BundlePanel chunk loads on demand only when a bundle file is chosen.
   await page.getByLabel('File with every save').setInputFiles({
@@ -201,4 +213,65 @@ test('lazy chunk transitions stay warm across Library, GameView, and Saves while
 
   await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click()
   await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+})
+
+test('Diff and Shortcuts chunks load strictly on demand with zero CLS and no redundant API calls', async ({ page, browserName }) => {
+  await watchShifts(page)
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { credits: 10, stars: { 'hub-0': 1 } } })
+  await keep(page, { nightline90: { version: 1, career: { credits: 40, stars: { 'hub-0': 3 } } } })
+
+  await page.goto('about:blank')
+  const scripts: string[] = []
+  const apiRequests: string[] = []
+  page.on('request', (request) => {
+    const url = request.url()
+    if (request.resourceType() === 'script') scripts.push(new URL(url).pathname)
+    if (url.startsWith(API)) apiRequests.push(`${request.method()} ${new URL(url).pathname}${new URL(url).search}`)
+  })
+
+  // Cold Library load fetches neither Diff nor Shortcuts.
+  await page.goto(STORE, { waitUntil: 'networkidle' })
+  await expect(page.getByRole('heading', { level: 1, name: 'NIGHTLINE 90' })).toBeVisible()
+  expect(scripts.filter((path) => /\/(Diff|Shortcuts)-/.test(path))).toEqual([])
+  expect(apiRequests).toEqual(['GET /auth/session?include=saves'])
+
+  // Opening Shortcuts via '?' fetches Shortcuts-*.js once, triggers 0 API calls, and stays CLS-free.
+  apiRequests.length = 0
+  await page.keyboard.press('?')
+  await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+  expect(scripts.filter((path) => /\/Shortcuts-/.test(path))).toHaveLength(1)
+  expect(scripts.filter((path) => /\/Diff-/.test(path))).toEqual([])
+  expect(apiRequests).toEqual([])
+  if (browserName === 'chromium') expect(await shifted(page)).toBeLessThanOrEqual(0.01)
+
+  // Closing and re-opening reuses the loaded Shortcuts chunk without another fetch.
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeHidden()
+  await page.keyboard.press('?')
+  await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close' }).click()
+  expect(scripts.filter((path) => /\/Shortcuts-/.test(path))).toHaveLength(1)
+
+  // Cold Saves load with a diverged save still never fetches Diff-*.js until "See changes" is clicked.
+  scripts.length = 0
+  apiRequests.length = 0
+  await page.goto(`${STORE}saves/#nightline-90`, { waitUntil: 'networkidle' })
+  await expect(page.getByRole('region', { name: 'Sync' })).toContainText('This device has changed since the last sync.')
+  expect(scripts.filter((path) => /\/(Diff|Shortcuts)-/.test(path))).toEqual([])
+  expect(apiRequests.filter((line) => line === 'GET /api/saves/nightline-90')).toHaveLength(1)
+
+  // Opening Compare fetches Diff-*.js once and reuses the cached cloud save (0 extra GETs).
+  await page.getByRole('button', { name: 'See changes', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'What differs' })).toContainText('career › stars › hub-0')
+  expect(scripts.filter((path) => /\/Diff-/.test(path))).toHaveLength(1)
+  expect(apiRequests.filter((line) => line === 'GET /api/saves/nightline-90')).toHaveLength(1)
+  if (browserName === 'chromium') expect(await shifted(page)).toBeLessThanOrEqual(0.01)
+
+  // Hiding and re-opening Compare makes zero extra script or API requests.
+  await page.getByRole('button', { name: 'Hide changes', exact: true }).click()
+  await page.getByRole('button', { name: 'See changes', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'What differs' })).toContainText('career › stars › hub-0')
+  expect(scripts.filter((path) => /\/Diff-/.test(path))).toHaveLength(1)
+  expect(apiRequests.filter((line) => line === 'GET /api/saves/nightline-90')).toHaveLength(1)
 })
