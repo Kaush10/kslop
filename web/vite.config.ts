@@ -26,6 +26,15 @@ const head = ({ path, title, description, image }: Page, scripts: string[]) => `
     <meta name="twitter:card" content="summary_large_image" />
   </head>`
 
+const stripPreloadHelper = (): Plugin => ({
+  name: 'strip-preload-helper',
+  enforce: 'pre',
+  load(id) {
+    if (id === '\0vite/preload-helper.js')
+      return 'export const __vitePreload = (fn) => fn(); export const __vitePreloadThunk = (fn) => fn().then((r) => r?.());'
+  },
+})
+
 /**
  * GitHub Pages serves files, so every address needs one. Each is the same app with its own title and link preview, and
  * 404.html catches the rest.
@@ -41,7 +50,7 @@ const pages = (): Plugin => ({
       const chunks = Object.values(bundle).filter((file) => file.type === 'chunk')
       /** What a page loads apart from the entry, so that the browser need not run the entry to find out. */
       const scripts = ({ path }: Page) => {
-        const name = path === 'saves/' ? 'Saves' : path.startsWith('games/') ? 'GameView' : undefined
+        const name = path === 'saves/' ? 'Saves' : path === 'support/' ? 'Support' : path.startsWith('games/') ? 'GameView' : undefined
         if (!name) return []
         const chunk = chunks.find((chunk) => chunk.name === name)
         if (!chunk) throw new Error(`The build has no ${name} chunk`)
@@ -66,7 +75,7 @@ const pages = (): Plugin => ({
 
 export default defineConfig({
   base: BASE,
-  plugins: [react(), pages()],
+  plugins: [stripPreloadHelper(), react(), pages()],
   // Each page's HTML names what to preload, and every browser with ES2024 can.
   build: { target: 'es2024', assetsInlineLimit: 0, modulePreload: false },
   // GitHub Pages sends no "Vary: Origin". With it, Safari ignores the preloaded font and fetches it again.

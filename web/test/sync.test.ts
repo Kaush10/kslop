@@ -1,8 +1,9 @@
 import { noteKey } from 'kslop/storage'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { currentUser, fetchSave, refresh, signOut } from '../src/account'
+import { currentUser, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
+import { fetchSave, signOut } from '../src/cloud'
 import { navigate, paths } from '../src/router'
 import { allStandings, standing } from '../src/standing'
 import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from '../src/sync'
@@ -120,8 +121,8 @@ it('cancels a queued view transition when the player stays on the current page',
   vi.stubGlobal('history', { pushState })
   const startViewTransition = vi.fn((_apply: () => void) => ({ ready: Promise.resolve() }))
   vi.stubGlobal('document', { startViewTransition })
-  navigate(paths.support)
   navigate(paths.home)
+  navigate(location.pathname)
   startViewTransition.mock.calls[0]![0]()
   expect(pushState).not.toHaveBeenCalled()
 })

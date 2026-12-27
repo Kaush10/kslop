@@ -2,13 +2,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Account, refresh, useAccount } from './account'
 import { lastPlayed } from './Activity'
 import { GAMES } from './catalog'
-import { focusOn, listenForKeys, usingKeyboard } from './focus'
+import { focusOn, listenForKeys, preloadNav, usingKeyboard } from './focus'
 import { Home } from './Home'
-import { GameView, load, Saves } from './load'
+import { GameView, load, Saves, Support } from './load'
 import { back, paths, useRoute } from './router'
 import { allStandings } from './standing'
-import { Support } from './Support'
 import { Icon, Link } from './ui'
+
+const TABS = [
+  ['home', 'Library', 'library'],
+  ['saves', 'Saves', 'saves'],
+  ['support', 'Support', 'support'],
+] as const
 
 export function App() {
   const route = useRoute()
@@ -16,6 +21,9 @@ export function App() {
   const standings = useMemo(() => allStandings(account), [account])
   // The storefront opens on the game played last.
   const [spotlight, setSpotlight] = useState(() => lastPlayed(standings, true) ?? GAMES[0]!)
+
+  const routeView = useRef(route.view)
+  routeView.current = route.view
 
   useEffect(() => {
     void refresh()
@@ -26,23 +34,29 @@ export function App() {
     const onRestore = ({ persisted }: PageTransitionEvent) => {
       if (persisted) void refresh()
     }
+    const onOnline = () => void refresh()
     document.addEventListener('visibilitychange', onReturn)
     addEventListener('pageshow', onRestore)
+    addEventListener('online', onOnline)
     return () => {
       document.removeEventListener('visibilitychange', onReturn)
       removeEventListener('pageshow', onRestore)
+      removeEventListener('online', onOnline)
     }
   }, [])
 
   useEffect(() => {
     // Once this page has all it needs, the others are fetched too, so that opening one does not have to wait.
-    const preload = () => (['game', 'saves'] as const).forEach((view) => load(view)?.catch(() => {}))
+    const preload = () => {
+      ;(['game', 'saves'] as const).forEach((view) => load(view)?.catch(() => {}))
+      void preloadNav()
+    }
     if (document.readyState === 'complete') return preload()
     addEventListener('load', preload, { once: true })
     return () => removeEventListener('load', preload)
   }, [])
 
-  useEffect(() => listenForKeys(() => route.view !== 'home' && back()), [route])
+  useEffect(() => listenForKeys(() => routeView.current !== 'home' && back()), [])
 
   useEffect(() => {
     // Nothing runs until a controller is there, and it stops when the last one goes.
@@ -70,7 +84,7 @@ export function App() {
       {route.view === 'game' &&
         (GameView ? <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} /> : <Missing title={route.game.name} />)}
       {route.view === 'saves' && (Saves ? <Saves first={route.game} account={account} standings={standings} /> : <Missing title="Saves" />)}
-      {route.view === 'support' && <Support />}
+      {route.view === 'support' && (Support ? <Support /> : <Missing title="Support" />)}
       <footer className="legend" aria-hidden="true">
         <span>
           <kbd>←</kbd>
@@ -107,23 +121,22 @@ const Missing = ({ title }: { title: string }) => (
 )
 
 function TopBar({ view, account: { status, user } }: { view: string; account: Account }) {
-  const tabs = [
-    { to: paths.home, label: 'Library', icon: 'library', on: view === 'home' || view === 'game' },
-    { to: paths.saves, label: 'Saves', icon: 'saves', on: view === 'saves' },
-    { to: paths.support, label: 'Support', icon: 'support', on: view === 'support' },
-  ] as const
   return (
     <div className="topbar" data-group>
       <Link className="wordmark" to={paths.home} aria-label="kslop home">
         kslop
       </Link>
       <nav>
-        {tabs.map(({ to, label, icon, on }) => (
-          <Link key={to} to={to} aria-current={on ? 'page' : undefined} data-entry={on || undefined}>
-            <Icon name={icon} />
-            {label}
-          </Link>
-        ))}
+        {TABS.map(([id, label, icon]) => {
+          const to = paths[id]
+          const on = id === 'home' ? view === 'home' || view === 'game' : view === id
+          return (
+            <Link key={to} to={to} aria-current={on ? 'page' : undefined} data-entry={on || undefined}>
+              <Icon name={icon} />
+              {label}
+            </Link>
+          )
+        })}
       </nav>
       <Link className="me" to={paths.saves}>
         {status === 'signed-in' && user ? (

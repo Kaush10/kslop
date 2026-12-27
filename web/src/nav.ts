@@ -1,0 +1,147 @@
+/**
+ * Spatial console navigation. Loaded lazily on window load or first navigation key press so cold entry stays lean.
+ */
+import { type Direction, focusOn } from './focus'
+
+const FOCUSABLE = 'a[href], button:not(:disabled)'
+const ENDS: Record<string, Direction[]> = { Home: ['ArrowLeft', 'ArrowUp'], End: ['ArrowRight', 'ArrowDown'] }
+/** A control this far off the straight line counts as this many times further away. */
+const DRIFT = 2.5
+
+export interface Box {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/** How far `to` is from `from` going in `direction`, or null when it is not that way at all. */
+export function distance(from: Box, to: Box, direction: Direction, drifting = false): number | null {
+  let along: number
+  let sideways: boolean
+  if (direction === 'ArrowRight') {
+    along = to.left - from.right
+    sideways = true
+  } else if (direction === 'ArrowLeft') {
+    along = from.left - to.right
+    sideways = true
+  } else if (direction === 'ArrowDown') {
+    along = to.top - from.bottom
+    sideways = false
+  } else {
+    along = from.top - to.bottom
+    sideways = false
+  }
+  // Neighbours may touch or overlap by a hair.
+  if (along < -4) return null
+  const drift = sideways
+    ? Math.max(0, to.top - from.bottom, from.top - to.bottom)
+    : Math.max(0, to.left - from.right, from.left - to.right)
+  // Sideways moves stay in their row, unless told otherwise.
+  if (sideways && drift > 0 && !drifting) return null
+  return (along > 0 ? along : 0) + drift * DRIFT
+}
+
+function nearestFrom(fromBox: Box, candidates: HTMLElement[], boxes: Box[], direction: Direction, drifting = false): number {
+  let best = -1
+  let least = Infinity
+  for (let i = 0; i < candidates.length; i++) {
+    const far = distance(fromBox, boxes[i]!, direction, drifting)
+    if (far !== null && far < least) {
+      best = i
+      least = far
+    }
+  }
+  return best
+}
+
+const controls = (scope: ParentNode) => [...scope.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((node) => node.checkVisibility())
+
+/** Home and End go to the end of the row, or of the column when nothing is beside it. */
+export function moveToEnd(directions: Direction[]): boolean {
+  const from = document.activeElement
+  const group = from?.closest('[data-group]')
+  if (!(from instanceof HTMLElement) || !group) return false
+  const inside = controls(group).filter((node) => node.closest('[data-group]') === group)
+  const boxes = inside.map((node) => node.getBoundingClientRect())
+  const startIdx = inside.indexOf(from)
+  const startBox = startIdx >= 0 ? boxes[startIdx]! : from.getBoundingClientRect()
+  for (const direction of directions) {
+    let last: HTMLElement = from
+    let box: Box = startBox
+    for (;;) {
+      const nextIdx = nearestFrom(box, inside, boxes, direction)
+      if (nextIdx < 0) break
+      last = inside[nextIdx]!
+      box = boxes[nextIdx]!
+    }
+    if (last === from) continue
+    focusOn(last)
+    break
+  }
+  return true
+}
+
+export function moveFocus(direction: Direction): boolean {
+  const scope = document.querySelector('dialog[open]') ?? document
+  const all = controls(scope)
+  const from = document.activeElement
+  if (!(from instanceof HTMLElement) || !all.includes(from)) {
+    const first = scope.querySelector<HTMLElement>('[data-first]') ?? all[0]
+    focusOn(first)
+    return first !== undefined
+  }
+  const group = from.closest('[data-group]')
+  const inside: HTMLElement[] = []
+  const outside: HTMLElement[] = []
+  for (let i = 0; i < all.length; i++) {
+    const node = all[i]!
+    if (node.closest('[data-group]') === group) {
+      if (node !== from) inside.push(node)
+    } else {
+      outside.push(node)
+    }
+  }
+  const fromBox = from.getBoundingClientRect()
+  let next: HTMLElement | undefined
+  if (group && inside.length) {
+    let least = Infinity
+    for (let i = 0; i < inside.length; i++) {
+      const candidate = inside[i]!
+      const far = distance(fromBox, candidate.getBoundingClientRect(), direction)
+      if (far !== null && far < least) {
+        next = candidate
+        least = far
+      }
+    }
+  }
+  if (!next) {
+    const pool = group ? outside : [...inside, ...outside]
+    const poolBoxes = pool.map((node) => node.getBoundingClientRect())
+    const idx = nearestFrom(fromBox, pool, poolBoxes, direction)
+    if (idx >= 0) next = pool[idx]
+    // Two groups side by side are reached from any row of either.
+    const panes = !next ? from.closest('[data-panes]') : null
+    if (panes) {
+      let best: HTMLElement | undefined
+      let least = Infinity
+      for (let i = 0; i < pool.length; i++) {
+        const candidate = pool[i]!
+        if (!panes.contains(candidate)) continue
+        const far = distance(fromBox, poolBoxes[i]!, direction, true)
+        if (far !== null && far < least) {
+          best = candidate
+          least = far
+        }
+      }
+      next = best
+    }
+    const entered = next?.closest('[data-group]')
+    if (entered && entered !== group) next = entered.querySelector<HTMLElement>('[data-entry]') ?? next
+  }
+  focusOn(next)
+  return next !== undefined
+}
+
+export const handleNavKey = (key: string): boolean =>
+  key.startsWith('Arrow') ? moveFocus(key as Direction) : !!ENDS[key] && moveToEnd(ENDS[key]!)

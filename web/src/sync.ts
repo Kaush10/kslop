@@ -1,9 +1,13 @@
 import { type GameId, MAX_SAVE_BYTES, parseJson, type PlaySummary, type User } from 'kslop/contract'
 import { FUHDEV_KEYS, isRecord, isRideSlot, isRoute } from 'kslop/progress'
 import { noteKey, readNote, type SyncNote, writeDevice, writeNote } from 'kslop/storage'
-import { currentUser, fetchSave, putSave, refresh } from './account'
-import { type Game, WIRT_RECORDS } from './catalog'
-import { bytesOf, cloudText, type DeviceSave, noteName, readDeviceSave, size, type Standing, type Standings, withoutGhost } from './standing'
+import { currentUser, refresh } from './account'
+import type { Game } from './catalog'
+import { bytesOf, cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
+import { fetchSave, putSave } from './cloud'
+import { type DeviceSave, noteName, readDeviceSave, type Standing, type Standings } from './standing'
+
+export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)
 
 export type Fields = Record<string, unknown>
 
@@ -83,9 +87,9 @@ export async function readBackup(game: Game, file: File): Promise<(Backup & { bu
 
 /** Puts a save over the one here. Settings that the new one does not carry stay, and so does the ghost of the same best run. */
 function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
-  if (!device || !game.isSetting) return save
+  if (!device || !hasSettings(game.id)) return save
   const here = JSON.parse(device.text) as Fields
-  const settings = Object.entries(here).filter(([field]) => game.isSetting!(field))
+  const settings = Object.entries(here).filter(([field]) => isSetting(game.id, field))
   const next = { ...Object.fromEntries(settings), ...save }
   const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
   if (game.id === 'nightline-90' && ours?.replay && theirs && !theirs.replay && typeof ours.score === 'number' && ours.score === theirs.score) {

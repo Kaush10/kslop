@@ -1,16 +1,19 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, type Ref, Suspense, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
+import { type Account, refresh } from './account'
 import { Activity } from './Activity'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
-import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
+import { bytesOf, cloudText } from './check'
+import { deleteAccount, deleteSave, signInResult, signInUrl, signOut } from './cloud'
+import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { focusOn, usingKeyboard } from './focus'
-import { ago, cloudText, noteName, size, type Standings } from './standing'
-import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
-import { Icon, Light, theme } from './ui'
+import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
+import { ago, noteName, type Standings } from './standing'
+import { type Backup, importBackups, readBackup, restoreCloud, size, unchanged, uploadBody, uploadDevice } from './sync'
+import { Light, theme } from './ui'
 
 const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
 
@@ -115,7 +118,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
         <h1>Saves</h1>
         <div className="keys">
           <button className="key" type="button" disabled={!games.length} onClick={() => void download()}>
-            <Icon name="export" />
+            <ActionIcon name="export" />
             Export all saves
           </button>
           <FileKey keyRef={importKey} label="File with every save" onChoose={choose}>
@@ -167,6 +170,7 @@ const ACCOUNT_TEXT: Record<Exclude<Account['status'], 'signed-in'>, [title: stri
 
 function AccountPanel({ account: { status, user } }: { account: Account }) {
   const [logoutFailed, setLogoutFailed] = useState(false)
+  const signInIssue = signInResult()
   const [title, detail] = user && status === 'signed-in' ? [user.name, user.email] : ACCOUNT_TEXT[status as 'guest']
   return (
     <section className="account" data-group data-status={status} aria-label="Account">
@@ -175,9 +179,9 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
         <h2>{title}</h2>
         <p>{detail}</p>
         {logoutFailed && <p className="notice" role="alert">Could not confirm sign-out. Try again.</p>}
-        {status === 'guest' && signInResult && (
+        {status === 'guest' && signInIssue && (
           <p className="notice" role="alert">
-            {signInResult === 'cancelled' ? 'You left before finishing. Nothing has changed.' : 'Google sign-in did not finish. Try it again.'}
+            {signInIssue === 'cancelled' ? 'You left before finishing. Nothing has changed.' : 'Google sign-in did not finish. Try it again.'}
           </p>
         )}
       </div>
@@ -266,16 +270,6 @@ const Meter = ({ bytes }: { bytes: number }) => (
   </span>
 )
 
-/** Something that cannot be taken back. `run` rejects when it could not be done. */
-export interface Question {
-  title: string
-  detail: string
-  keep: string
-  act: string
-  failure: string
-  run(): Promise<void>
-}
-
 function Confirm({ question: { title, detail, keep, act, failure, run }, onClose }: { question: Question; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [failed, setFailed] = useState(false)
@@ -311,10 +305,7 @@ function Confirm({ question: { title, detail, keep, act, failure, run }, onClose
   )
 }
 
-export const FOREVER = 'What is replaced cannot be brought back. Export it first if you might want it.'
 const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Look again, then choose.', failed: true }
-
-export const summary = ({ progress, bytes }: Pick<Backup, 'progress' | 'bytes'>) => `${progress?.label ?? 'Just started'}, ${size(bytes)}`
 
 /** Runs what the player chose, and says how it went. `rest` is where the keyboard goes if the key it was on has gone. */
 function useActions(rest: () => HTMLElement) {
@@ -351,7 +342,7 @@ function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButton
   return (
     <>
       <button className="key" type="button" ref={keyRef} onClick={() => file.current!.click()}>
-        <Icon name="import" />
+        <ActionIcon name="import" />
         {children}
       </button>
       <input
@@ -370,33 +361,6 @@ function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButton
     </>
   )
 }
-
-/** What a file holds, before any of it is on this device. */
-export const Incoming = ({ label, onCancel, children }: { label: string; onCancel(): void; children: ReactNode }) => (
-  <section
-    className="strip"
-    aria-label={label}
-    onKeyDown={(event) => {
-      if (event.key !== 'Escape') return
-      // Otherwise Escape leaves the page.
-      event.preventDefault()
-      onCancel()
-    }}
-  >
-    {children}
-  </section>
-)
-
-export const ImportKeys = ({ onCancel, onImport, disabled, children }: { onCancel(): void; onImport(): void; disabled?: boolean; children: string }) => (
-  <div className="keys">
-    <button className="key" type="button" onClick={onCancel}>
-      Cancel
-    </button>
-    <button className="key main" type="button" autoFocus disabled={disabled} onClick={onImport}>
-      {children}
-    </button>
-  </div>
-)
 
 /** Where Tab and the arrow keys come in to a set of tabs. */
 const stop = (selected: boolean) => ({ tabIndex: selected ? 0 : -1, 'data-entry': selected || undefined })
@@ -556,8 +520,8 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         <button type="button" role="tab" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
           <span>This device</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
-          <Meter bytes={device?.bytes ?? 0} />
-          <small>{device ? size(device.bytes) : 'Empty'}</small>
+          <Meter bytes={device ? bytesOf(device.text) : 0} />
+          <small>{device ? size(bytesOf(device.text)) : 'Empty'}</small>
         </button>
       </div>
       <pre
@@ -615,14 +579,14 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       <Note notice={notice} />
       <div className="keys">
         <button className="key" type="button" disabled={!save} onClick={() => void exportSave(game, standing, side)}>
-          <Icon name="export" />
+          <ActionIcon name="export" />
           Export JSON
         </button>
         <FileKey keyRef={importKey} label={`${game.name} save file`} onChoose={choose}>
           Import JSON
         </FileKey>
         <button className="key danger" type="button" disabled={!save} onClick={remove}>
-          <Icon name="delete" />
+          <ActionIcon name="delete" />
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
         </button>
       </div>

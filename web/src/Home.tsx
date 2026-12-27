@@ -1,5 +1,5 @@
 import type { GameId } from 'kslop/contract'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { paths } from './router'
@@ -21,6 +21,7 @@ export function Home({ game, onSelect, standings }: Props) {
   const [mounted, setMounted] = useState<GameId[]>(() => [game.id])
   const touch = useRef({ x: 0, y: 0 })
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(resting.current), [])
 
   const preload = (other: Game) => setMounted((seen) => (seen.includes(other.id) ? seen : [...seen, other.id]))
   const choose = (other: Game) => {
