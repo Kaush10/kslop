@@ -2,9 +2,9 @@ import { useRef, useState } from 'react'
 import { type Game, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
-import { exportSave } from './export'
+import { ActionIcon, exportSave } from './export'
 import { ago, type Standing } from './standing'
-import { Hero, Icon, Light, Link, Logo, Play, Progress, theme } from './ui'
+import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {
   const { lastPlayedAt, progress, cloud, device } = standing
@@ -45,7 +45,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
         </dl>
         <div className="keys">
           <button className="key" type="button" disabled={!cloud && !device} onClick={() => void exportSave(game, standing)}>
-            <Icon name="export" />
+            <ActionIcon name="export" />
             Export save
           </button>
           <Link className="key" to={paths.saveOf(game)}>

@@ -2,9 +2,12 @@ import type { GameId } from 'kslop'
 import { etagOf } from 'kslop/contract'
 import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
-import { distance } from '../src/focus'
+import { cloudText } from '../src/check'
+import { checkSave } from '../src/check-save'
+import { distance } from '../src/nav'
 import { noteKey } from 'kslop/storage'
-import { ago, cloudText, readDeviceSave, size, standing, checkSave } from '../src/standing'
+import { ago, readDeviceSave, standing } from '../src/standing'
+import { size } from '../src/sync'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -93,7 +96,7 @@ it('only says synced while the device save matches the cloud hash', async () => 
 describe('what each game shares with the cloud', () => {
   const uploads = (id: GameId, save: Record<string, unknown>) => {
     const text = JSON.stringify(save)
-    return cloudText(GAMES.find((game) => game.id === id)!, { text, bytes: text.length, progress: null, owner: null })
+    return cloudText(GAMES.find((game) => game.id === id)!, { text, progress: null, owner: null })
   }
 
   it('leaves NIGHTLINE 90 settings and the ghost of the best run behind', () => {

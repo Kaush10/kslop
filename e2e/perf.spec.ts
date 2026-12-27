@@ -18,6 +18,8 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const bundleJs = files.find((name) => /^BundlePanel-.*\.js$/.test(name))
   const savesJs = files.find((name) => /^Saves-.*\.js$/.test(name))
   const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
+  const supportJs = files.find((name) => /^Support-.*\.js$/.test(name))
+  const navJs = files.find((name) => /^nav-.*\.js$/.test(name))
   const entryCss = files.find((name) => /^index-.*\.css$/.test(name))
 
   expect(entryJs).toBeTruthy()
@@ -25,12 +27,14 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(bundleJs).toBeTruthy()
   expect(savesJs).toBeTruthy()
   expect(gameJs).toBeTruthy()
+  expect(supportJs).toBeTruthy()
+  expect(navJs).toBeTruthy()
   expect(entryCss).toBeTruthy()
 
   const entryJsBuf = readFileSync(join(assetsDir, entryJs!))
   const entryCssBuf = readFileSync(join(assetsDir, entryCss!))
-  expect(entryJsBuf.length).toBeLessThanOrEqual(242 * 1024)
-  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(76 * 1024)
+  expect(entryJsBuf.length).toBeLessThanOrEqual(235 * 1024)
+  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(74 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, savesJs!)), { level: 9 }).length).toBeLessThanOrEqual(8 * 1024)
   expect(gzipSync(entryCssBuf, { level: 9 }).length).toBeLessThanOrEqual(6 * 1024)
 
@@ -45,6 +49,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${previewJs}"`)
   expect(page('saves')).not.toContain(bundleJs!)
+  expect(page('support')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${supportJs}"`)
   expect(page('')).not.toContain('modulepreload')
 })
 

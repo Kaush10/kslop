@@ -27,14 +27,7 @@ export interface Game {
   progress(save: Record<string, unknown>): PlaySummary | null
   /** The version the game writes today, for a save the SDK has not labelled. Never ahead of the game's own. */
   schemaVersion: number
-  /** Names a field that belongs to the device. It is never uploaded, and a cloud save leaves it alone. */
-  isSetting?(field: string): boolean
 }
-
-/** Wirt Dash syncs these in this order, each a table by track. */
-export const WIRT_RECORDS = ['best', 'trials', 'tapes', 'scores', 'splits', 'sections']
-
-const NIGHTLINE_SETTINGS = ['quality', 'native4K', 'camera', 'volume', 'music', 'metric', 'autoGas', 'track']
 
 const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line' | 'progress'>> = {
   'nightline-90': {
@@ -45,7 +38,6 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line' | 'progres
     tabletFocus: '34% 42%',
     saveKey: 'nightline90',
     schemaVersion: 2,
-    isSetting: (field) => NIGHTLINE_SETTINGS.includes(field),
   },
   cyberworlds: {
     locked: 'Rebuilding in UE5',
@@ -71,10 +63,10 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line' | 'progres
     focus: '80% 62%',
     saveKey: 'night-shift.set.3',
     schemaVersion: 3,
-    isSetting: (field) => field !== 'legacyTrack' && !WIRT_RECORDS.includes(field),
   },
 }
 
 export const GAMES: Game[] = GAME_IDS.map((id) => ({ id, url: `https://kaushrajesh.com/${id}/`, ...BLURBS[id], ...games[id], progress: PROGRESS[id] }))
+export const GAMES_BY_ID = Object.fromEntries(GAMES.map((game) => [game.id, game])) as Record<GameId, Game>
 
 export const art = (id: GameId, name: string) => `${import.meta.env.BASE_URL}art/${id}-${name}.webp`

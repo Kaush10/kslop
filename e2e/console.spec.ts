@@ -98,6 +98,103 @@ test.describe('the activity strip', () => {
     await expect(jump(page, 'NIGHTLINE 90')).toBeVisible()
   })
 
+  test('transitions freshness live when coming back online, on Library and Saves', async ({ page }) => {
+    allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
+    const player = newName()
+    await signIn(page, player)
+    await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { stars: { 'hub-0': 1 } } })
+    await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, (await getSave(page, 'cyberworlds'))!.etag)
+    await keep(page, { 'fuhdev.ride.v1': { route: 2 } })
+
+    // Start offline on Library: every local save shows honest offline status.
+    await page.route(`${API}/**`, (route) => route.abort())
+    await page.goto(STORE)
+    await expect(page.locator('.me')).toHaveText('Offline')
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('On this device')
+    await expect(line(page, 'Cyberworlds')).toContainText('On this device')
+    await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('On this device')
+    await expect(line(page, 'Wirt Dash')).toContainText('No save yet')
+
+    // Reconnect and fire the browser online event without reloading: freshness updates live.
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.locator('.me')).toContainText(player)
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('Synced')
+    await expect(line(page, 'Cyberworlds')).toContainText('Cloud newer')
+    await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Local only')
+    await expect(line(page, 'Wirt Dash')).toContainText('No save yet')
+
+    // Repeat offline -> online transition on Saves page.
+    await page.route(`${API}/**`, (route) => route.abort())
+    await page.goto(`${STORE}saves/`)
+    await expect(page.getByRole('heading', { name: 'Cloud saves are out of reach' })).toBeVisible()
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('On this device')
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.evaluate(() => window.dispatchEvent(new Event('online')))
+    await expect(page.getByRole('heading', { name: player })).toBeVisible()
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('Synced')
+    await expect(line(page, 'Cyberworlds')).toContainText('Cloud newer')
+    await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Local only')
+  })
+
+  test('causes zero layout shift across desktop, iPad, and iPhone while freshness hydrates', async ({ page, browserName }) => {
+    await signIn(page, newName())
+    const night = await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { stars: { 'hub-0': 1 } } })
+    await keep(page, { nightline90: { version: 1, career: { stars: { 'hub-0': 2 } } } })
+    await putSave(page, 'nightline-90', { version: 1, career: { stars: { 'hub-0': 3 } } }, night)
+    await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, (await getSave(page, 'cyberworlds'))!.etag)
+    await keep(page, { 'fuhdev.ride.v1': { route: 3 } })
+
+    await page.addInitScript(() => {
+      const w = window as unknown as { __cls?: number }
+      w.__cls = 0
+      if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries() as (PerformanceEntry & { value?: number; hadRecentInput?: boolean })[]) {
+            if (!entry.hadRecentInput && entry.value) w.__cls = (w.__cls ?? 0) + entry.value
+          }
+        }).observe({ type: 'layout-shift', buffered: true })
+      }
+    })
+
+    for (const url of [STORE, `${STORE}saves/`]) {
+      let release = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      await page.route(`${API}/auth/session?*`, async (route) => {
+        await gate
+        await route.continue()
+      })
+      await page.goto(url)
+      await expect(line(page, 'NIGHTLINE 90')).toContainText('Checking')
+      await expectNoSidewaysScroll(page)
+
+      const measure = () =>
+        strip(page).evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          const rows = [...el.querySelectorAll('li')].map((li) => {
+            const r = li.getBoundingClientRect()
+            return { y: Math.round(r.y), height: Math.round(r.height) }
+          })
+          return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height), rows }
+        })
+      const before = await measure()
+      release()
+
+      await expect(line(page, 'NIGHTLINE 90')).toContainText('Copies differ')
+      await expect(line(page, 'Cyberworlds')).toContainText('Cloud newer')
+      await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Local only')
+      const after = await measure()
+      expect(after).toEqual(before)
+      await expectNoSidewaysScroll(page)
+      if (browserName === 'chromium') {
+        expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThanOrEqual(0.001)
+      }
+      await page.unrouteAll({ behavior: 'wait' })
+    }
+  })
+
   test('Jump back in opens the game played last, and never a locked one', async ({ page }) => {
     await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
     await page.goto(STORE)
@@ -187,6 +284,55 @@ test.describe('the keyboard', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
     await expect(slot(page, 'Cyberworlds')).toBeFocused()
+  })
+
+  test('rapid route switching leaves no stale focus or leaked window listeners', async ({ page }) => {
+    await page.addInitScript(() => {
+      const counts: Record<string, number> = { keydown: 0, pointerdown: 0 }
+      const origAdd = window.addEventListener.bind(window)
+      const origRemove = window.removeEventListener.bind(window)
+      window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        if (type in counts) counts[type] = counts[type]! + 1
+        return origAdd(type, listener, options)
+      }) as typeof window.addEventListener
+      window.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        if (type in counts) counts[type] = counts[type]! - 1
+        return origRemove(type, listener, options)
+      }) as typeof window.removeEventListener
+      Object.assign(window, { __listenerCounts: counts })
+    })
+
+    await openLibrary(page)
+    const initialCounts = await page.evaluate(() => ({ ...(window as unknown as { __listenerCounts: Record<string, number> }).__listenerCounts }))
+
+    const nav = (name: string) => page.getByRole('navigation').getByRole('link', { name })
+    for (let i = 0; i < 3; i++) {
+      await page.getByRole('link', { name: 'Details' }).click()
+      await nav('Saves').click()
+      await nav('Support').click()
+      await nav('Library').click()
+    }
+    await expect(page).toHaveURL(STORE)
+    await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+
+    // Clear click focus (Chromium keeps focus on the clicked nav link; WebKit does not) so ArrowRight targets [data-first].
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+
+    // Keyboard navigation after rapid switching lands cleanly on [data-first] and responds once per key press.
+    await page.keyboard.press('ArrowRight')
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    await expect(page.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page).toHaveURL(STORE)
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+
+    // No keydown or pointerdown listeners leaked or accumulated during route churn.
+    const afterCounts = await page.evaluate(() => ({ ...(window as unknown as { __listenerCounts: Record<string, number> }).__listenerCounts }))
+    expect(afterCounts).toEqual(initialCounts)
   })
 })
 
@@ -312,5 +458,48 @@ test.describe('a controller', () => {
     await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
     await page.waitForTimeout(700)
     await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
+  })
+
+  test('disconnects and reconnects cleanly mid-session without duplicating chunks or firing wake presses', async ({ page }) => {
+    const chunks: string[] = []
+    page.on('request', (request) => request.url().includes('/gamepad-') && chunks.push(request.url()))
+    await openLibrary(page)
+
+    // Connect and navigate to Cyberworlds game page.
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    expect(chunks).toHaveLength(1)
+    await press(page, RIGHT)
+    await press(page, RIGHT)
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    await expect(page.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+
+    // Disconnect mid-session: polling stops completely and button input while unplugged does nothing.
+    await plug(page, false)
+    await expect.poll(() => framesIn(page, 250)).toBe(0)
+    await press(page, B)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+
+    // Reconnect mid-session while B is held down: wake press is ignored, polling resumes, no extra chunk fetch.
+    await page.evaluate((b) => void ((window as unknown as Pads).pads.pad.buttons[b]!.pressed = true), B)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    expect(chunks).toHaveLength(1)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+
+    // Release B, then press B cleanly to return to Library and keep navigating.
+    await page.evaluate((b) => void ((window as unknown as Pads).pads.pad.buttons[b]!.pressed = false), B)
+    await twoFrames(page)
+    await press(page, B)
+    await expect(page).toHaveURL(STORE)
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+    expect(await card(page, 'Cyberworlds').evaluate((node) => node.matches(':focus-visible'))).toBe(true)
+    await press(page, RIGHT)
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+
+    // Final disconnect stops RAF loop again.
+    await plug(page, false)
+    await expect.poll(() => framesIn(page, 250)).toBe(0)
   })
 })

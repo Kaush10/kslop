@@ -29,7 +29,7 @@ export interface Page {
   image: string
 }
 
-export const PAGES: Page[] = [
+export const PAGES: Page[] = /* @__PURE__ */ (() => [
   {
     path: '',
     title: 'kslop',
@@ -54,4 +54,4 @@ export const PAGES: Page[] = [
     description: 'Back the games on Patreon, or bring bugs, ideas and best runs to Discord.',
     image: 'art/wirt-dash-hero-1200.webp',
   },
-]
+])()

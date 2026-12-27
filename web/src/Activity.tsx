@@ -4,11 +4,20 @@ import { ago, type Standings } from './standing'
 import { Icon, Light, Link, Play, theme } from './ui'
 
 /** The game played last, of those that can be played or, with `every`, of them all. */
-export const lastPlayed = (standings: Standings, every = false) =>
-  GAMES.reduce<Game | undefined>((latest, game) => {
-    const at = (game: Game | undefined) => (game && standings[game.id].lastPlayedAt) ?? 0
-    return at(game) > at(latest) && (every || !game.locked) ? game : latest
-  }, undefined)
+export function lastPlayed(standings: Standings, every = false): Game | undefined {
+  let latest: Game | undefined
+  let latestAt = 0
+  for (let i = 0; i < GAMES.length; i++) {
+    const game = GAMES[i]!
+    if (!every && game.locked) continue
+    const at = standings[game.id].lastPlayedAt
+    if (at !== null && at > latestAt) {
+      latest = game
+      latestAt = at
+    }
+  }
+  return latest
+}
 
 /** When each game was last played and whether its save is up to date, with the way back into the latest. */
 export function Activity({ standings, onSaves }: { standings: Standings; onSaves?: boolean }) {

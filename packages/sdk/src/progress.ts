@@ -8,8 +8,7 @@ const outOf = (done: number, total: number, unit: string): PlaySummary | null =>
 
 export const isRideSlot = (slot: unknown) => slot === 0 || slot === 1 || slot === 2 || slot === '0' || slot === '1' || slot === '2'
 
-export const isRoute = (route: unknown): route is number =>
-  typeof route === 'number' && Number.isInteger(route) && route >= 0 && route < 10
+export const isRoute = (route: unknown): route is number => Number.isInteger(route) && (route as number) >= 0 && (route as number) < 10
 
 /** Three rides, and which of them is in use. */
 export const FUHDEV_KEYS = ['fuhdev.ride.v1', 'fuhdev.ride.v1.2', 'fuhdev.ride.v1.3', 'fuhdev.slot']
@@ -22,7 +21,7 @@ export const PROGRESS: Record<GameId, (save: Record<string, unknown>) => PlaySum
   'nightline-90'({ career }) {
     const stars = isRecord(career) && isRecord(career.stars) ? Object.values(career.stars) : []
     return outOf(
-      stars.reduce<number>((sum, won) => sum + (typeof won === 'number' && Number.isInteger(won) && won > 0 && won <= 48 ? won : 0), 0),
+      stars.reduce<number>((sum, won) => sum + (Number.isInteger(won) && (won as number) > 0 && (won as number) <= 48 ? (won as number) : 0), 0),
       48,
       'stars',
     )
@@ -39,7 +38,7 @@ export const PROGRESS: Record<GameId, (save: Record<string, unknown>) => PlaySum
     for (let id = 1; id <= 10; id++) {
       const time = isRecord(best) && best[id]
       const score = isRecord(scores) && scores[id]
-      if ((typeof time === 'number' && time > 0) || (typeof score === 'number' && Number.isSafeInteger(score) && score >= 0)) cleared++
+      if ((typeof time === 'number' && time > 0) || (Number.isSafeInteger(score) && (score as number) >= 0)) cleared++
     }
     return outOf(cleared, 10, 'tracks')
   },

@@ -3,7 +3,7 @@ import { isRecord } from 'kslop/progress'
 import { useState } from 'react'
 import { type Game, GAMES } from './catalog'
 import type { Side } from './export'
-import { FOREVER, ImportKeys, Incoming, type Question, summary } from './Saves'
+import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
 import { ago, type Standings } from './standing'
 import { type Backup, bundled, check, type Fields, importBackups, MAX_FILE_BYTES, NOT_JSON, parse, tooLarge } from './sync'
 
