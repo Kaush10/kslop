@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { type Account, refresh, useAccount } from './account'
 import { lastPlayed } from './Activity'
 import { GAMES } from './catalog'
@@ -7,7 +8,7 @@ import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
 import { back, paths, useRoute } from './router'
 import type { Shortcuts as ShortcutsSheet } from './Shortcuts'
-import { allStandings } from './standing'
+import { allStandings, standingKeys } from './standing'
 import { Icon, Link } from './ui'
 
 const TABS = [
@@ -24,13 +25,27 @@ export function App() {
   const [spotlight, setSpotlight] = useState(() => lastPlayed(standings, true) ?? GAMES[0]!)
 
   const [Sheet, setSheet] = useState<typeof ShortcutsSheet>()
-  const showShortcuts = () =>
-    void import('./Shortcuts')
-      .then(({ Shortcuts }) => document.querySelector('dialog[open]') || setSheet(() => Shortcuts))
-      .catch(() => {})
+  const dialog = useRef<HTMLDialogElement>(null)
+  const pending = useRef<Promise<typeof import('./Shortcuts')>>(undefined)
+  function cancel() {
+    pending.current = undefined
+  }
 
-  const routeView = useRef(route.view)
-  routeView.current = route.view
+  async function showShortcuts() {
+    if (dialog.current?.open) return dialog.current.close()
+    if (document.querySelector('dialog[open]')) return
+    if (pending.current) return cancel()
+    if (!dialog.current) {
+      const request = import('./Shortcuts')
+      pending.current = request
+      const loaded = await request.catch(() => undefined)
+      if (pending.current !== request) return
+      cancel()
+      if (!loaded || document.querySelector('dialog[open]')) return
+      flushSync(() => setSheet(() => loaded.Shortcuts))
+    }
+    dialog.current!.showModal()
+  }
 
   useEffect(() => {
     void refresh()
@@ -42,10 +57,20 @@ export function App() {
       if (persisted) void refresh()
     }
     const onOnline = () => void refresh()
+    // A single save can update several slots and its sync note together.
+    let timer: number | undefined
+    const onStorage = ({ key }: StorageEvent) => {
+      if (key !== null && !standingKeys.has(key)) return
+      clearTimeout(timer)
+      timer = window.setTimeout(refresh, 100)
+    }
+    addEventListener('storage', onStorage)
     document.addEventListener('visibilitychange', onReturn)
     addEventListener('pageshow', onRestore)
     addEventListener('online', onOnline)
     return () => {
+      clearTimeout(timer)
+      removeEventListener('storage', onStorage)
       document.removeEventListener('visibilitychange', onReturn)
       removeEventListener('pageshow', onRestore)
       removeEventListener('online', onOnline)
@@ -63,7 +88,16 @@ export function App() {
     return () => removeEventListener('load', preload)
   }, [])
 
-  useEffect(() => listenForKeys(() => routeView.current !== 'home' && back(), showShortcuts), [])
+  useEffect(() => {
+    // A change of focus or page supersedes a sheet that has not arrived yet.
+    addEventListener('focusin', cancel)
+    const stop = listenForKeys(() => pending.current ? cancel() : route.view !== 'home' && back(), showShortcuts)
+    return () => {
+      cancel()
+      removeEventListener('focusin', cancel)
+      stop()
+    }
+  }, [route])
 
   useEffect(() => {
     // Nothing runs until a controller is there, and it stops when the last one goes.
@@ -80,7 +114,14 @@ export function App() {
         ? `${route.game.name} on kslop`
         : { home: 'kslop', saves: 'Saves on kslop', support: 'Support kslop' }[route.view]
     if (route.view === 'game') setSpotlight(route.game)
-    if (arrived.current && usingKeyboard) focusOn(document.querySelector<HTMLElement>('[data-first]'), { preventScroll: true })
+    const enter = () => {
+      if (usingKeyboard) focusOn(document.querySelector<HTMLElement>('[data-first]'), { preventScroll: true })
+    }
+    if (dialog.current?.open) {
+      // History can move while a modal still makes the new page inert.
+      dialog.current.addEventListener('close', enter, { once: true })
+      dialog.current.close()
+    } else if (arrived.current) enter()
     arrived.current = true
   }, [route])
 
@@ -122,7 +163,7 @@ export function App() {
           </span>
         )}
       </footer>
-      {Sheet && <Sheet onClose={() => setSheet(undefined)} />}
+      {Sheet && <Sheet dialog={dialog} />}
     </>
   )
 }

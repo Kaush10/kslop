@@ -1,5 +1,5 @@
-import type { CloudSave, GameId, SaveInfo, User } from 'kslop/contract'
-import { API, call, currentUser, getAccount, refresh, setGuest } from './account'
+import type { CloudSave, GameId, SaveInfo } from 'kslop/contract'
+import { API, call, getAccount, refresh, saveReads, setGuest } from './account'
 
 let signInNotice: string | null | undefined
 
@@ -12,49 +12,39 @@ export function signInResult(): string | null {
   return signInNotice
 }
 
-const saveCache = new Map<GameId, { userId: string; save: CloudSave }>()
-
 export const signInUrl = (kind: 'google' | 'mock') => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + location.pathname + location.hash)}`
 
 export async function signOut(userId: string): Promise<void> {
   await call('/auth/logout', 'POST', userId)
-  if (getAccount().user?.id === userId) {
-    saveCache.clear()
-    setGuest()
-  }
+  if (getAccount().user?.id === userId) setGuest()
 }
 
 export async function deleteAccount(userId: string): Promise<void> {
   await call('/api/account', 'DELETE', userId)
-  if (getAccount().user?.id === userId) {
-    saveCache.clear()
-    setGuest()
-  }
+  if (getAccount().user?.id === userId) setGuest()
 }
 
-async function readCloud(id: GameId, user: User, etag?: string): Promise<CloudSave> {
-  const save = (await (await call(`/api/saves/${id}`, 'GET', user.id)).json()) as CloudSave
-  if (!currentUser(user) || (etag && save.etag !== etag)) throw new Error('Save changed')
-  saveCache.set(id, { userId: user.id, save })
-  return save
-}
-
-/** Reads of a listed copy that are still on their way. */
-const reading = new Map<string, Promise<CloudSave>>()
-
-/** Inspection can reuse the listed copy, or the answer already on its way. A restore rechecks both the session and the save on the server. */
+/** Inspection shares a read. A restore always checks the session and save on the server. */
 export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
-  const user = getAccount().user!
-  if (!etag) return readCloud(id, user)
-  const cached = saveCache.get(id)
-  if (cached && cached.userId === user.id && cached.save.etag === etag) return cached.save
-  const key = `${user.id} ${id} ${etag}`
-  let read = reading.get(key)
-  if (!read) {
-    read = readCloud(id, user, etag).finally(() => reading.delete(key))
-    reading.set(key, read)
+  const { user } = getAccount()
+  if (!user) throw new Error('Save changed')
+  let copy = saveReads.get(id)
+  if (!copy || (etag && copy.etag && copy.etag !== etag)) {
+    copy = {}
+    saveReads.set(id, copy)
   }
-  return read
+  const read = async () => (await (await call(`/api/saves/${id}`, 'GET', user.id)).json()) as CloudSave
+  if (etag) copy.etag = etag
+  const request = etag ? (copy.read ??= read()) : read()
+  try {
+    const save = await request
+    if (saveReads.get(id) !== copy || (etag && save.etag !== etag)) throw new Error('Save changed')
+    if (copy.etag && save.etag !== copy.etag) saveReads.delete(id)
+    return save
+  } catch (error) {
+    if (copy.read === request) delete copy.read
+    throw error
+  }
 }
 
 /** Replaces the cloud save named by its etag, or creates the first one. Null when the cloud holds some other save. */
@@ -63,6 +53,7 @@ export async function putSave(id: GameId, userId: string, body: string, replacin
     body,
     headers: { 'Content-Type': 'application/json', ...(replacing && { 'If-Match': `"${replacing}"` }) },
   })
+  if (getAccount().user?.id === userId) saveReads.delete(id)
   return response.status === 409 ? null : ((await response.json()) as SaveInfo)
 }
 
@@ -71,7 +62,7 @@ export async function deleteSave(id: GameId, userId: string, etag: string): Prom
     await call(`/api/saves/${id}`, 'DELETE', userId, { headers: { 'If-Match': `"${etag}"` } })
   } finally {
     if (getAccount().user?.id === userId) {
-      saveCache.delete(id)
+      saveReads.delete(id)
       await refresh()
     }
   }

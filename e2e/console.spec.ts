@@ -358,6 +358,16 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeHidden()
     await expect(play).toBeFocused()
     await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
+    // A delayed close event from the first sheet must not dismiss the next one.
+    await page.keyboard.press('?')
+    await expect(sheet(page)).toBeVisible()
+    await page.evaluate(() => {
+      for (let i = 0; i < 2; i++) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))
+    })
+    await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
+    await page.goBack()
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
     expect(chunks).toHaveLength(1)
   })
 
@@ -367,21 +377,63 @@ test.describe('the shortcuts sheet', () => {
     await openSaves(page, '#cyberworlds')
     await page.getByRole('button', { name: 'Delete cloud save' }).click()
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
-    const loaded = page.waitForResponse(/\/Shortcuts-/)
     await page.keyboard.press('?')
-    await (await loaded).finished()
-    await page.waitForTimeout(200)
     await expect(page.getByRole('dialog')).toHaveCount(1)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
 
-    await page.evaluate(() => document.querySelector('main')!.append(document.createElement('input')))
-    const box = page.getByRole('textbox')
-    await box.focus()
-    await page.keyboard.press('?')
-    await expect(box).toHaveValue('?')
+    await page.evaluate(() => {
+      for (const target of [window, document, document.body.appendChild(document.createTextNode(''))]) {
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }))
+      }
+      document.querySelector('main')!.insertAdjacentHTML('beforeend', '<input><textarea></textarea><select></select><div contenteditable><b>edit</b></div>')
+    })
+    for (const selector of ['input:not([hidden])', 'textarea', 'select', '[contenteditable]']) {
+      const field = page.locator(selector)
+      await field.focus()
+      await page.keyboard.press('?')
+      if (selector === 'textarea' || selector.startsWith('input')) await expect(field).toHaveValue('?')
+      await page.keyboard.press('ArrowLeft')
+      await expect(field).toBeFocused()
+    }
     await expect(sheet(page)).toHaveCount(0)
   })
+
+  for (const action of ['navigate', 'type', 'toggle', 'cancel', 'close a confirmation']) {
+    test(`drops a delayed request to open when you ${action}`, async ({ page, isMobile }) => {
+      test.skip(isMobile, 'keyboard')
+      if (action === 'close a confirmation') {
+        await signIn(page, newName())
+        await openSaves(page)
+      } else await openLibrary(page)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      await page.route(/\/Shortcuts-/, async (route) => {
+        await gate
+        await route.continue()
+      })
+      const chunk = page.waitForRequest(/\/Shortcuts-/)
+      await page.keyboard.press('?')
+      const request = await chunk
+      if (action === 'navigate') {
+        await page.getByRole('link', { name: 'Details' }).click()
+        await expect(page.locator('.playbar')).toBeVisible()
+      } else if (action === 'type') {
+        await page.evaluate(() => document.body.appendChild(document.createElement('input')).focus())
+      } else if (action === 'close a confirmation') {
+        await page.getByRole('button', { name: 'Delete account', exact: true }).click()
+        await page.getByRole('button', { name: 'Keep account' }).click()
+      } else {
+        await page.keyboard.press(action === 'toggle' ? '?' : 'Escape')
+      }
+      release()
+      await page.evaluate(async (url) => {
+        await import(url)
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      }, request.url())
+      await expect(sheet(page)).toHaveCount(0)
+    })
+  }
 
   test('opens from the bar along the bottom, which the arrows pass over', async ({ page, isMobile }) => {
     await openLibrary(page)
@@ -492,6 +544,8 @@ test.describe('a controller', () => {
     await expect(remove).toBeFocused()
     await press(page, A)
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await press(page, MENU)
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
     await press(page, B)
     await expect(page.getByRole('dialog')).toBeHidden()
     await expect(remove).toBeFocused()
@@ -499,7 +553,7 @@ test.describe('a controller', () => {
     await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
   })
 
-  test('Menu opens the shortcuts and B closes them, back where the focus was', async ({ page }) => {
+  test('Menu toggles the shortcuts and B or Close returns focus to the game', async ({ page }) => {
     await openLibrary(page)
     await plug(page, true)
     await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
@@ -509,7 +563,7 @@ test.describe('a controller', () => {
     const locked = page.getByRole('button', { name: /^Cyberworlds is locked/ })
     await expect(locked).toBeFocused()
     const sheet = page.getByRole('dialog', { name: 'Shortcuts' })
-    for (const close of [B, A]) {
+    for (const close of [B, A, MENU]) {
       await press(page, MENU)
       await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused()
       await press(page, close)

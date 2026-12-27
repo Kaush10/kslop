@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
@@ -384,7 +384,8 @@ function Comparison({ game, standing: { cloud, device }, children }: { game: Gam
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ReactNode>()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setView(undefined)
     if (!open) return
     let current = true
     Promise.all([import('./Diff'), fetchSave(game.id, etag)]).then(

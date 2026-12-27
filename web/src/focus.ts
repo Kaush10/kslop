@@ -31,9 +31,10 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
   const onKey = (event: KeyboardEvent) => {
     usingKeyboard = true
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
-    const { key } = event
+    const { key, target } = event
+    if (!(target instanceof Element) || target.matches('input, textarea, select') || (target instanceof HTMLElement && target.isContentEditable)) return
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
-    if (key === '?' && !(event.target as Element).matches('input, textarea')) onHelp()
+    if (key === '?' && !event.repeat) onHelp()
     const arrow = key.startsWith('Arrow')
     if (!arrow && key !== 'Home' && key !== 'End') return
     if (handle) {

@@ -41,7 +41,14 @@ function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (
   return value
 }
 
-export const readCachedNote = (saveKey: string) => memo(noteCache, saveKey, readRaw(noteKey(saveKey)), parseNoteRaw)
+// A stored integer can still fall outside the range of a JavaScript Date.
+const localTime = (time: number) => new Date(time).getTime() || 0
+
+export const readCachedNote = (saveKey: string) => memo(noteCache, saveKey, readRaw(noteKey(saveKey)), (raw) => {
+  const note = parseNoteRaw(raw)
+  if (note?.savedAt) note.savedAt = localTime(note.savedAt) || null
+  return note
+})
 const readCachedPlay = (id: GameId) => memo(playCache, id, readRaw(playKey(id)), parseLocalPlayRaw)
 
 export function hasDeviceSave(id: GameId): boolean {
@@ -122,7 +129,7 @@ export function standing(game: Game, account: Account): Standing {
   const device = readDeviceSave(game)
   const cloud = record?.save ?? null
   const local = readCachedPlay(game.id)
-  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, readLaunch(game.id)) || null
+  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, localTime(local?.lastPlayedAt ?? 0), readLaunch(game.id)) || null
   const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(cloud, record!.stats ?? local) : (device?.progress ?? null)
   const checked = device?.text === record?.checked?.text ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
@@ -184,10 +191,12 @@ export function noteLaunch(id: GameId): void {
   } catch {}
 }
 
+export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), playKey(game.id), launchKey(game.id)].flat()))
+
 function readLaunch(id: GameId): number {
   try {
     const time = Number(localStorage.getItem(launchKey(id)))
-    return Number.isSafeInteger(time) ? time : 0
+    return Number.isSafeInteger(time) ? localTime(time) : 0
   } catch {
     return 0
   }
