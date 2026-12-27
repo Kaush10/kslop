@@ -1,11 +1,12 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
+import { lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
+import { type Account, deleteAccount, deleteSave, fetchSave, refresh, signInResult, signInUrl, signOut } from './account'
+import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { usingKeyboard } from './focus'
-import { ago, cloudText, size, type Standing, type Standings } from './standing'
-import { type Backup, importBackup, readBackup, restoreCloud, uploadBody, uploadDevice } from './sync'
+import { ago, cloudText, size, type Standings } from './standing'
+import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from './sync'
 import { Icon, Light, theme } from './ui'
 
 const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
@@ -14,7 +15,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
   const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
   return (
     <main className="saves">
-      <Header standings={standings} />
+      <Header user={account.user} standings={standings} />
       <AccountPanel key={account.user?.id} account={account} />
       <ul className="slots" data-group>
         {GAMES.map((game) => (
@@ -31,7 +32,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               <strong>{game.name}</strong>
               <Light standing={standings[game.id]} />
             </button>
-            {game === open && <Inspector key={account.user?.id} game={game} account={account} standing={standings[game.id]} />}
+            {game === open && <Inspector key={account.user?.id} game={game} account={account} standings={standings} />}
           </li>
         ))}
       </ul>
@@ -54,8 +55,10 @@ const Note = ({ notice }: { notice: Notice | undefined }) =>
     </p>
   )
 
-function Header({ standings }: { standings: Standings }) {
-  const [notice, setNotice] = useState<Notice>()
+function Header({ user, standings }: { user: User | null; standings: Standings }) {
+  const importKey = useRef<HTMLButtonElement>(null)
+  const { notice, setNotice, start, dialog } = useActions(() => importKey.current!)
+  const [incoming, setIncoming] = useState<{ bundle: Bundle; Panel: typeof BundlePanel }>()
   const games = savedGames(standings)
 
   async function download() {
@@ -69,15 +72,64 @@ function Header({ standings }: { standings: Standings }) {
     }
   }
 
+  async function choose(file: File) {
+    // Another file starts over, with every game chosen.
+    setIncoming(undefined)
+    setNotice(undefined)
+    try {
+      const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
+      const bundle = await readBundle(file)
+      if (typeof bundle === 'string') setNotice({ text: bundle, failed: true })
+      else setIncoming({ bundle, Panel })
+    } catch {
+      setNotice({ text: 'Could not open the file. Check your connection, refresh the page and try again.', failed: true })
+    }
+  }
+
+  function cancel() {
+    setIncoming(undefined)
+    setNotice(undefined)
+    importKey.current!.focus()
+  }
+
   return (
-    <header data-group>
-      <h1>Saves</h1>
-      <button className="key" type="button" disabled={!games.length} onClick={() => void download()}>
-        <Icon name="export" />
-        Export all saves
-      </button>
-      <Note notice={notice} />
-    </header>
+    <>
+      <header data-group>
+        <h1>Saves</h1>
+        <div className="keys">
+          <button className="key" type="button" disabled={!games.length} onClick={() => void download()}>
+            <Icon name="export" />
+            Export all saves
+          </button>
+          <FileKey keyRef={importKey} label="File with every save" onChoose={choose}>
+            Import bundle
+          </FileKey>
+        </div>
+        <Note notice={notice} />
+      </header>
+      {incoming && (
+        <incoming.Panel
+          bundle={incoming.bundle}
+          user={user}
+          standings={standings}
+          onCancel={cancel}
+          onImport={(question, ask, run, done) =>
+            start(
+              {
+                ...question,
+                async run() {
+                  if (!(await run())) return setNotice(MOVED)
+                  setIncoming(undefined)
+                  setNotice({ text: done })
+                },
+              },
+              ask,
+            )
+          }
+        />
+      )}
+      {dialog}
+    </>
   )
 }
 
@@ -198,7 +250,7 @@ const Meter = ({ bytes }: { bytes: number }) => (
 )
 
 /** Something that cannot be taken back. `run` rejects when it could not be done. */
-interface Question {
+export interface Question {
   title: string
   detail: string
   keep: string
@@ -242,23 +294,103 @@ function Confirm({ question: { title, detail, keep, act, failure, run }, onClose
   )
 }
 
-const FOREVER = 'What is replaced cannot be brought back. Export it first if you might want it.'
+export const FOREVER = 'What is replaced cannot be brought back. Export it first if you might want it.'
 const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Look again, then choose.', failed: true }
 
-const summary = ({ progress, bytes }: Pick<Backup, 'progress' | 'bytes'>) => `${progress?.label ?? 'Just started'}, ${size(bytes)}`
+export const summary = ({ progress, bytes }: Pick<Backup, 'progress' | 'bytes'>) => `${progress?.label ?? 'Just started'}, ${size(bytes)}`
 
-function Inspector({ game, account, standing }: { game: Game; account: Account; standing: Standing }) {
+/** Runs what the player chose, and says how it went. `rest` is where the keyboard goes if the key it was on has gone. */
+function useActions(rest: () => HTMLElement) {
+  const [notice, setNotice] = useState<Notice>()
+  const [question, setQuestion] = useState<Question & { id: number }>()
+  const asked = useRef(0)
+  const working = useRef<Promise<void>>(undefined)
+
+  useEffect(() => {
+    if (notice && !question && usingKeyboard && document.activeElement === document.body) rest().focus()
+  }, [notice, question])
+
+  /** Asks first when something would be lost. */
+  function start(next: Question, ask: boolean) {
+    // A second click joins the first. On its own it would find the save just written and call it a change.
+    const run = () =>
+      (working.current ??= next.run().finally(() => {
+        working.current = undefined
+      }))
+    setNotice(undefined)
+    if (ask) setQuestion({ ...next, run, id: ++asked.current })
+    else void run().catch(() => setNotice({ text: next.failure, failed: true }))
+  }
+
+  // A dialog says it has closed a moment after it has. By then the player may have asked again, and that question has to stay.
+  const dialog = question && <Confirm key={question.id} question={question} onClose={() => setQuestion((current) => (current === question ? undefined : current))} />
+  return { notice, setNotice, start, dialog }
+}
+
+/** An import key, with the file picker it opens. */
+function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButtonElement>; label: string; onChoose(file: File): Promise<void>; children: string }) {
+  const file = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <button className="key" type="button" ref={keyRef} onClick={() => file.current!.click()}>
+        <Icon name="import" />
+        {children}
+      </button>
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        aria-label={label}
+        hidden
+        onChange={({ target }) => {
+          const [chosen] = target.files!
+          if (chosen) void onChoose(chosen)
+          // Choosing the same file again counts as a change.
+          target.value = ''
+        }}
+      />
+    </>
+  )
+}
+
+/** What a file holds, before any of it is on this device. */
+export const Incoming = ({ label, onCancel, children }: { label: string; onCancel(): void; children: ReactNode }) => (
+  <section
+    className="strip"
+    aria-label={label}
+    onKeyDown={(event) => {
+      if (event.key !== 'Escape') return
+      // Otherwise Escape leaves the page.
+      event.preventDefault()
+      onCancel()
+    }}
+  >
+    {children}
+  </section>
+)
+
+export const ImportKeys = ({ onCancel, onImport, disabled, children }: { onCancel(): void; onImport(): void; disabled?: boolean; children: string }) => (
+  <div className="keys">
+    <button className="key" type="button" onClick={onCancel}>
+      Cancel
+    </button>
+    <button className="key main" type="button" autoFocus disabled={disabled} onClick={onImport}>
+      {children}
+    </button>
+  </div>
+)
+
+function Inspector({ game, account, standings }: { game: Game; account: Account; standings: Standings }) {
+  const standing = standings[game.id]
   const { cloud, device } = standing
   const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
-  const [question, setQuestion] = useState<Question>()
-  const [backup, setBackup] = useState<Backup>()
-  const [notice, setNotice] = useState<Notice>()
-  const file = useRef<HTMLInputElement>(null)
+  const [backup, setBackup] = useState<Backup & { name: string; bundled: boolean }>()
   const importKey = useRef<HTMLButtonElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
-  const working = useRef<Promise<void>>(undefined)
+  // The copy that was changed is the place to carry on from.
+  const { notice, setNotice, start, dialog } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
   const side = picked ?? preferred(standing)
   const save = side === 'cloud' ? cloud : device
   const elsewhere = user && device?.owner && device.owner !== user.id
@@ -278,13 +410,6 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
     // A save that has not changed is not fetched again.
   }, [game, side, cloud?.etag, device?.text])
 
-  useEffect(() => {
-    // The key that was pressed can go once its work is done. The copy it changed is the place to carry on from.
-    if (notice && !question && usingKeyboard && document.activeElement === document.body) {
-      tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!.focus()
-    }
-  }, [notice, question])
-
   const empty =
     side === 'device'
       ? game.locked
@@ -293,18 +418,6 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
       : account.status === 'signed-in'
         ? 'Nothing here yet. The save goes up by itself once you play signed in.'
         : 'Sign in to see your cloud save.'
-
-  /** Asks first when something would be lost. */
-  function start(next: Question, ask: boolean) {
-    // A second click joins the first. On its own it would find the save just written and call it a change.
-    const run = () =>
-      (working.current ??= next.run().finally(() => {
-        working.current = undefined
-      }))
-    setNotice(undefined)
-    if (ask) setQuestion({ ...next, run })
-    else void run().catch(() => setNotice({ text: next.failure, failed: true }))
-  }
 
   function finish(replaced: boolean, where: Side, done: string) {
     if (!replaced) return setNotice(MOVED)
@@ -358,7 +471,7 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
         ...replaceHere,
         detail: `The save in the file (${summary(backup!)}) ${lostHere}`,
         failure: 'Could not import the save. This browser may be out of space.',
-        run: async () => finish(await importBackup(game, user, backup!, standing), 'device', 'Imported to this device.'),
+        run: async () => finish(await importBackups([backup!], user, standings), 'device', 'Imported to this device.'),
       },
       !!device,
     )
@@ -379,6 +492,8 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
         async run() {
           if (side === 'cloud') return deleteSave(game.id, user!.id)
           for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
+          // From here on the Library goes by the cloud save. Reading it is how the storefront learns how far it got.
+          if (cloud) await fetchSave(game.id, cloud.etag).catch(() => {})
           await refresh()
         },
       },
@@ -386,10 +501,10 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
     )
   }
 
-  async function choose(chosen: File) {
-    const read = await readBackup(game, chosen)
+  async function choose(file: File) {
+    const read = await readBackup(game, file)
     const failed = typeof read === 'string'
-    setBackup(failed ? undefined : read)
+    setBackup(failed ? undefined : { ...read, name: file.name })
     setNotice(failed ? { text: read, failed } : undefined)
   }
 
@@ -431,35 +546,21 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
         {save ? text : empty}
       </pre>
       {backup ? (
-        <section
-          // Its own element, so that its key takes the focus when it replaces the sync controls.
-          key="import"
-          className="strip"
-          aria-label="Save to import"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return
-            // Otherwise Escape leaves the page.
-            event.preventDefault()
-            cancelImport()
-          }}
-        >
+        // Its own element, so that its key takes the focus when it replaces the sync controls.
+        <Incoming key="import" label="Save to import" onCancel={cancelImport}>
           <div>
             <strong>{summary(backup)}</strong>
             <p className="file">{backup.name}</p>
             <p>
               {device ? `Replaces the save on this device: ${summary(device)}.` : 'There is no save on this device yet.'}
               {cloud && ' The cloud save stays as it is.'}
+              {backup.bundled && ` Only the ${game.name} save is taken from this file.`}
             </p>
           </div>
-          <div className="keys">
-            <button className="key" type="button" onClick={cancelImport}>
-              Cancel
-            </button>
-            <button className="key main" type="button" autoFocus onClick={bringIn}>
-              Import save
-            </button>
-          </div>
-        </section>
+          <ImportKeys onCancel={cancelImport} onImport={bringIn}>
+            Import save
+          </ImportKeys>
+        </Incoming>
       ) : (
         (canUpload || canRestore) && (
           <section key="sync" className="strip" aria-label="Sync">
@@ -491,29 +592,15 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
           <Icon name="export" />
           Export JSON
         </button>
-        <button className="key" type="button" ref={importKey} onClick={() => file.current!.click()}>
-          <Icon name="import" />
+        <FileKey keyRef={importKey} label={`${game.name} save file`} onChoose={choose}>
           Import JSON
-        </button>
+        </FileKey>
         <button className="key danger" type="button" disabled={!save} onClick={remove}>
           <Icon name="delete" />
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
         </button>
       </div>
-      <input
-        ref={file}
-        type="file"
-        accept=".json,application/json"
-        aria-label={`${game.name} save file`}
-        hidden
-        onChange={({ target }) => {
-          const [chosen] = target.files!
-          if (chosen) void choose(chosen)
-          // Choosing the same file again counts as a change.
-          target.value = ''
-        }}
-      />
-      {question && <Confirm question={question} onClose={() => setQuestion(undefined)} />}
+      {dialog}
     </div>
   )
 }

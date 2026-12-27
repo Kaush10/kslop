@@ -1,6 +1,6 @@
-import { type GameId, type GameRecord, keyStorage, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
-import { etagOf } from 'kslop/contract'
-import { readNote } from 'kslop/storage'
+import { type GameId, type GameRecord, keyStorage, type PlayStats, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
+import { type CloudSave, etagOf } from 'kslop/contract'
+import { readJson, readNote, write } from 'kslop/storage'
 import type { Account } from './account'
 import { type Game, GAMES, WIRT_RECORDS } from './catalog'
 
@@ -94,10 +94,32 @@ export function standing(game: Game, account: Account): Standing {
   const local = readLocalPlay(game.id)
   const launched = readLaunch(game.id)
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, launched) || null
-  const progress = record?.stats?.summary ?? local?.summary ?? device?.progress ?? null
+  const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(game, cloud, record!.stats ?? local) : (device?.progress ?? null)
   const [light, status] = describe(account, device, cloud, record?.verifiedText)
   const verifiedCloudText = device && device.text === record?.verifiedText ? record.verifiedCloudText : undefined
   return { device, cloud, verifiedCloudText, lastPlayedAt, progress, light, status }
+}
+
+/** Whether the save here is someone else's, or one the cloud has moved on from. */
+function isBehind(game: Game, { user }: Account, cloud: SaveInfo): boolean {
+  const note = readNote(noteName(game))
+  if (note?.userId && note.userId !== user!.id) return true
+  // An import has no etag. It is what the player chose last, so it is not behind.
+  return !!note?.etag && note.etag !== cloud.etag
+}
+
+const cloudKey = (id: GameId) => `kslop.cloud.${id}`
+
+/** The API lists saves without their contents, so the storefront notes how far each one it reads had got. */
+export function noteCloud(id: GameId, { etag, payload }: CloudSave): void {
+  const progress = GAMES.find((game) => game.id === id)!.progress(payload as Record<string, unknown>)
+  write(cloudKey(id), JSON.stringify({ etag, progress }))
+}
+
+/** A cloud save never read here most likely comes from the last session, which this browser can know of before the API does. */
+function cloudProgress({ id }: Game, { etag }: SaveInfo, stats: PlayStats | null): PlaySummary | null {
+  const noted = readJson(cloudKey(id)) as unknown as { etag: string; progress: PlaySummary | null } | null
+  return noted?.etag === etag ? noted.progress : (stats?.summary ?? null)
 }
 
 function describe(account: Account, device: DeviceSave | null, cloud: SaveInfo | null, verifiedText?: string): [Standing['light'], string] {
