@@ -1,27 +1,11 @@
 import type { Page } from '@playwright/test'
-import type { GameId, Json } from 'kslop/contract'
-import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, STORE, test } from './player'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, signIn, STORE, test } from './player'
 
 const strip = (page: Page) => page.getByRole('region', { name: 'Recent activity' })
 const line = (page: Page, game: string) => strip(page).getByRole('listitem').filter({ hasText: game })
 const card = (page: Page, game: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: game }).first()
 const slot = (page: Page, game: string) => page.locator('button.slot').filter({ hasText: game })
 const jump = (page: Page, game: string) => strip(page).getByRole('link', { name: `Jump back in to ${game}` })
-
-const keep = (page: Page, entries: Record<string, unknown>) =>
-  page.evaluate(
-    (entries) => entries.forEach(([key, text]) => localStorage.setItem(key!, text!)),
-    Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]),
-  )
-
-/** What the SDK leaves behind once this device and the cloud agree on a save. */
-async function agree(page: Page, game: GameId, key: string, save: Json) {
-  await putSave(page, game, save)
-  const { user } = await (await page.request.get(`${API}/auth/session`)).json()
-  const { etag } = (await getSave(page, game))!
-  await keep(page, { [key]: save, [`kslop.sync.${key}`]: { userId: user.id, etag, sent: null, deferred: null, savedAt: null, schemaVersion: 1 } })
-  return etag
-}
 
 async function openLibrary(page: Page) {
   // Once it is quiet, the page is listening for keys.
@@ -336,6 +320,85 @@ test.describe('the keyboard', () => {
   })
 })
 
+test.describe('the shortcuts sheet', () => {
+  const sheet = (page: Page) => page.getByRole('dialog', { name: 'Shortcuts' })
+
+  test('opens on ? from any page, is fetched once, and gives the focus back', async ({ page }, info) => {
+    const chunks: string[] = []
+    page.on('request', (request) => request.url().includes('/Shortcuts-') && chunks.push(request.url()))
+    await openLibrary(page)
+    expect(chunks).toEqual([])
+    await page.keyboard.press('ArrowRight')
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+    await page.keyboard.press('?')
+    await expect(sheet(page)).toBeVisible()
+    await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
+    await expect(sheet(page).getByRole('row')).toHaveText(
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+    )
+    await expectNoSidewaysScroll(page)
+    expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: `test-results/screens/shortcuts-${info.project.name}.png`, scale: 'device' })
+
+    // The arrows stay inside, and Escape closes the sheet, not the page.
+    await page.keyboard.press('ArrowDown')
+    await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(sheet(page)).toBeHidden()
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
+    const play = page.locator('.playbar .play')
+    await expect(play).toBeFocused()
+    await page.keyboard.press('?')
+    await expect(sheet(page)).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(sheet(page)).toBeHidden()
+    await expect(play).toBeFocused()
+    await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
+    expect(chunks).toHaveLength(1)
+  })
+
+  test('stays shut over another dialog and while someone is typing', async ({ page }) => {
+    await signIn(page, newName())
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+    await openSaves(page, '#cyberworlds')
+    await page.getByRole('button', { name: 'Delete cloud save' }).click()
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    const loaded = page.waitForResponse(/\/Shortcuts-/)
+    await page.keyboard.press('?')
+    await (await loaded).finished()
+    await page.waitForTimeout(200)
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+
+    await page.evaluate(() => document.querySelector('main')!.append(document.createElement('input')))
+    const box = page.getByRole('textbox')
+    await box.focus()
+    await page.keyboard.press('?')
+    await expect(box).toHaveValue('?')
+    await expect(sheet(page)).toHaveCount(0)
+  })
+
+  test('opens from the bar along the bottom, which the arrows pass over', async ({ page, isMobile }) => {
+    await openLibrary(page)
+    const open = page.getByRole('contentinfo').getByRole('button', { name: 'Shortcuts' })
+    if (isMobile) return expect(open).toBeHidden()
+    await open.click()
+    await expect(sheet(page)).toBeVisible()
+    await sheet(page).getByRole('button', { name: 'Close' }).click()
+    await expect(sheet(page)).toHaveCount(0)
+    await expect(open).toBeFocused()
+
+    await strip(page).getByRole('link', { name: 'Open Saves' }).focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(open).not.toBeFocused()
+  })
+})
+
 test('nothing on the way around animates for someone who asked for less motion', async ({ page, isMobile }) => {
   test.skip(isMobile, 'needs a keyboard')
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -383,7 +446,7 @@ test.describe('a controller', () => {
       await twoFrames(page)
     }
   }
-  const [A, B, DOWN, RIGHT] = [0, 1, 13, 15]
+  const [A, B, MENU, DOWN, RIGHT] = [0, 1, 9, 13, 15]
 
   test('is only listened to while it is connected', async ({ page }) => {
     const chunks: string[] = []
@@ -434,6 +497,26 @@ test.describe('a controller', () => {
     await expect(remove).toBeFocused()
     await press(page, B)
     await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+  })
+
+  test('Menu opens the shortcuts and B closes them, back where the focus was', async ({ page }) => {
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await press(page, RIGHT)
+    await press(page, RIGHT)
+    await press(page, A)
+    const locked = page.getByRole('button', { name: /^Cyberworlds is locked/ })
+    await expect(locked).toBeFocused()
+    const sheet = page.getByRole('dialog', { name: 'Shortcuts' })
+    for (const close of [B, A]) {
+      await press(page, MENU)
+      await expect(sheet.getByRole('button', { name: 'Close' })).toBeFocused()
+      await press(page, close)
+      await expect(sheet).toHaveCount(0)
+      await expect(locked).toBeFocused()
+      await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    }
   })
 
   test('a stick held to one side walks along the shelf, and a button held down acts once', async ({ page }) => {

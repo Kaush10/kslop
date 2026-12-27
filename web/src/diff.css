@@ -1,0 +1,28 @@
+.diff p {
+  font: 14px/1.5 Archivo, system-ui, sans-serif;
+}
+
+.diff table {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.diff th,
+.diff td {
+  padding: 7px 14px 7px 0;
+  border-top: 1px solid var(--line);
+  color: var(--bone);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+.diff th {
+  color: var(--ash);
+}
+
+.diff [data-none] {
+  color: var(--slate);
+}

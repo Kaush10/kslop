@@ -3,7 +3,8 @@
  */
 import { type Direction, focusOn } from './focus'
 
-const FOCUSABLE = 'a[href], button:not(:disabled)'
+/** The bar along the bottom stays on screen, so it would always be the nearest thing below. */
+const FOCUSABLE = 'a[href], button:not(:disabled, .legend *)'
 const ENDS: Record<string, Direction[]> = { Home: ['ArrowLeft', 'ArrowUp'], End: ['ArrowRight', 'ArrowDown'] }
 /** A control this far off the straight line counts as this many times further away. */
 const DRIFT = 2.5

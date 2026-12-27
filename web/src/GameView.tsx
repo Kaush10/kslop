@@ -3,11 +3,14 @@ import { type Game, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
 import { ActionIcon, exportSave } from './export'
-import { ago, type Standing } from './standing'
+import { ago, exact, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {
-  const { lastPlayedAt, progress, cloud, device } = standing
+  const { lastPlayedAt, sessions, progress, cloud, device, light, status, sync } = standing
+  const played = [sessions.cloud && `${sessions.cloud} in the cloud`, sessions.device && `${sessions.device} on this device`].filter(Boolean)
+  // The longer wording says it all, unless the two copies have moved apart.
+  const settled = status.startsWith(sync)
   const { about, shots, shotHeight, controls } = DETAILS[game.id]
   return (
     <main className="game" style={theme(game)}>
@@ -27,7 +30,17 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
         <dl>
           <div>
             <dt>Last played</dt>
-            <dd>{lastPlayedAt ? ago(lastPlayedAt) : 'Not yet'}</dd>
+            <dd>
+              {lastPlayedAt ? <time dateTime={new Date(lastPlayedAt).toISOString()}>{ago(lastPlayedAt)}</time> : 'Not yet'}
+              <small>{lastPlayedAt && exact(lastPlayedAt)}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>Sessions</dt>
+            <dd>
+              {played[0] ?? 'None recorded'}
+              <small>{played[1]}</small>
+            </dd>
           </div>
           <div>
             <dt>Progress</dt>
@@ -39,7 +52,8 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
           <div>
             <dt>Save</dt>
             <dd>
-              <Light standing={standing} />
+              <Light standing={{ light, status: settled ? status : sync }} />
+              <small>{settled ? cloud && exact(cloud.updatedAt) : status}</small>
             </dd>
           </div>
         </dl>
@@ -48,9 +62,15 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
             <ActionIcon name="export" />
             Export save
           </button>
-          <Link className="key" to={paths.saveOf(game)}>
-            Manage save
-          </Link>
+          {cloud || device ? (
+            <Link className="key" to={paths.saveOf(game)}>
+              Manage save
+            </Link>
+          ) : (
+            <button className="key" type="button" disabled>
+              Manage save
+            </button>
+          )}
         </div>
       </section>
 

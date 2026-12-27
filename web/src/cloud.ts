@@ -1,4 +1,4 @@
-import type { CloudSave, GameId, SaveInfo } from 'kslop/contract'
+import type { CloudSave, GameId, SaveInfo, User } from 'kslop/contract'
 import { API, call, currentUser, getAccount, refresh, setGuest } from './account'
 
 let signInNotice: string | null | undefined
@@ -32,15 +32,29 @@ export async function deleteAccount(userId: string): Promise<void> {
   }
 }
 
-/** Inspection can reuse the listed copy. A restore rechecks both the session and the save on the server. */
-export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
-  const user = getAccount().user!
-  const cached = saveCache.get(id)
-  if (cached && cached.userId === user.id && cached.save.etag === etag) return cached.save
+async function readCloud(id: GameId, user: User, etag?: string): Promise<CloudSave> {
   const save = (await (await call(`/api/saves/${id}`, 'GET', user.id)).json()) as CloudSave
   if (!currentUser(user) || (etag && save.etag !== etag)) throw new Error('Save changed')
   saveCache.set(id, { userId: user.id, save })
   return save
+}
+
+/** Reads of a listed copy that are still on their way. */
+const reading = new Map<string, Promise<CloudSave>>()
+
+/** Inspection can reuse the listed copy, or the answer already on its way. A restore rechecks both the session and the save on the server. */
+export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
+  const user = getAccount().user!
+  if (!etag) return readCloud(id, user)
+  const cached = saveCache.get(id)
+  if (cached && cached.userId === user.id && cached.save.etag === etag) return cached.save
+  const key = `${user.id} ${id} ${etag}`
+  let read = reading.get(key)
+  if (!read) {
+    read = readCloud(id, user, etag).finally(() => reading.delete(key))
+    reading.set(key, read)
+  }
+  return read
 }
 
 /** Replaces the cloud save named by its etag, or creates the first one. Null when the cloud holds some other save. */

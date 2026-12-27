@@ -27,12 +27,13 @@ export const preloadNav = () =>
           queue.length = 0
         }))
 
-export function listenForKeys(onBack: () => void): () => void {
+export function listenForKeys(onBack: () => void, onHelp: () => void): () => void {
   const onKey = (event: KeyboardEvent) => {
     usingKeyboard = true
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
     const { key } = event
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
+    if (key === '?' && !(event.target as Element).matches('input, textarea')) onHelp()
     const arrow = key.startsWith('Arrow')
     if (!arrow && key !== 'Home' && key !== 'End') return
     if (handle) {

@@ -4,6 +4,7 @@
 const BUTTONS: [button: number, key: string][] = [
   [0, 'Enter'],
   [1, 'Escape'],
+  [9, '?'],
   [12, 'ArrowUp'],
   [13, 'ArrowDown'],
   [14, 'ArrowLeft'],
