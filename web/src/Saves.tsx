@@ -1,18 +1,20 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
-import { lazy, type RefObject, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
 import { type Game, GAMES, art } from './catalog'
-import { exportSave, readSave, type Side } from './export'
-import { ago, size, type Standing, type Standings } from './standing'
+import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
+import { usingKeyboard } from './focus'
+import { ago, cloudText, size, type Standing, type Standings } from './standing'
+import { type Backup, importBackup, readBackup, restoreCloud, uploadBody, uploadDevice } from './sync'
 import { Icon, Light, theme } from './ui'
 
 const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
 
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
-  const [open, setOpen] = useState(() => first ?? GAMES.find(({ id }) => standings[id].cloud ?? standings[id].device) ?? GAMES[0]!)
+  const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
   return (
     <main className="saves">
-      <h1>Saves</h1>
+      <Header standings={standings} />
       <AccountPanel key={account.user?.id} account={account} />
       <ul className="slots" data-group>
         {GAMES.map((game) => (
@@ -37,6 +39,45 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
         <Preview />
       </Suspense>
     </main>
+  )
+}
+
+interface Notice {
+  text: string
+  failed?: boolean
+}
+
+const Note = ({ notice }: { notice: Notice | undefined }) =>
+  notice && (
+    <p className={notice.failed ? 'notice' : 'done'} role={notice.failed ? 'alert' : 'status'}>
+      {notice.text}
+    </p>
+  )
+
+function Header({ standings }: { standings: Standings }) {
+  const [notice, setNotice] = useState<Notice>()
+  const games = savedGames(standings)
+
+  async function download() {
+    try {
+      await exportAll(standings)
+      const copies = games.map((game) => `${game.name} (${preferred(standings[game.id])})`)
+      setNotice({ text: `Exported ${copies.join(', ')}.` })
+    } catch {
+      setNotice({ text: 'Could not read every save, so nothing was exported. Try again.', failed: true })
+      await refresh()
+    }
+  }
+
+  return (
+    <header data-group>
+      <h1>Saves</h1>
+      <button className="key" type="button" disabled={!games.length} onClick={() => void download()}>
+        <Icon name="export" />
+        Export all saves
+      </button>
+      <Note notice={notice} />
+    </header>
   )
 }
 
@@ -156,13 +197,71 @@ const Meter = ({ bytes }: { bytes: number }) => (
   </span>
 )
 
+/** Something that cannot be taken back. `run` rejects when it could not be done. */
+interface Question {
+  title: string
+  detail: string
+  keep: string
+  act: string
+  failure: string
+  run(): Promise<void>
+}
+
+function Confirm({ question: { title, detail, keep, act, failure, run }, onClose }: { question: Question; onClose(): void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => dialog.current!.showModal(), [])
+
+  return (
+    <dialog ref={dialog} className="confirm" aria-labelledby="confirm-title" onClose={onClose}>
+      <h2 id="confirm-title">{title}</h2>
+      <p>{detail}</p>
+      {failed && (
+        <p className="notice" role="alert">
+          {failure}
+        </p>
+      )}
+      <div className="keys">
+        <button className="key" type="button" autoFocus onClick={() => dialog.current!.close()}>
+          {keep}
+        </button>
+        <button
+          className="key danger"
+          type="button"
+          onClick={() =>
+            void run().then(
+              () => dialog.current?.close(),
+              () => setFailed(true),
+            )
+          }
+        >
+          {act}
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
+const FOREVER = 'What is replaced cannot be brought back. Export it first if you might want it.'
+const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Look again, then choose.', failed: true }
+
+const summary = ({ progress, bytes }: Pick<Backup, 'progress' | 'bytes'>) => `${progress?.label ?? 'Just started'}, ${size(bytes)}`
+
 function Inspector({ game, account, standing }: { game: Game; account: Account; standing: Standing }) {
   const { cloud, device } = standing
+  const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
-  const confirm = useRef<HTMLDialogElement>(null)
-  const side = picked ?? (cloud ? 'cloud' : 'device')
+  const [question, setQuestion] = useState<Question>()
+  const [backup, setBackup] = useState<Backup>()
+  const [notice, setNotice] = useState<Notice>()
+  const file = useRef<HTMLInputElement>(null)
+  const importKey = useRef<HTMLButtonElement>(null)
+  const tabs = useRef<HTMLDivElement>(null)
+  const working = useRef<Promise<void>>(undefined)
+  const side = picked ?? preferred(standing)
   const save = side === 'cloud' ? cloud : device
+  const elsewhere = user && device?.owner && device.owner !== user.id
 
   useEffect(() => {
     let current = true
@@ -179,6 +278,13 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
     // A save that has not changed is not fetched again.
   }, [game, side, cloud?.etag, device?.text])
 
+  useEffect(() => {
+    // The key that was pressed can go once its work is done. The copy it changed is the place to carry on from.
+    if (notice && !question && usingKeyboard && document.activeElement === document.body) {
+      tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!.focus()
+    }
+  }, [notice, question])
+
   const empty =
     side === 'device'
       ? game.locked
@@ -188,9 +294,118 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
         ? 'Nothing here yet. The save goes up by itself once you play signed in.'
         : 'Sign in to see your cloud save.'
 
+  /** Asks first when something would be lost. */
+  function start(next: Question, ask: boolean) {
+    // A second click joins the first. On its own it would find the save just written and call it a change.
+    const run = () =>
+      (working.current ??= next.run().finally(() => {
+        working.current = undefined
+      }))
+    setNotice(undefined)
+    if (ask) setQuestion({ ...next, run })
+    else void run().catch(() => setNotice({ text: next.failure, failed: true }))
+  }
+
+  function finish(replaced: boolean, where: Side, done: string) {
+    if (!replaced) return setNotice(MOVED)
+    setPicked(where)
+    setBackup(undefined)
+    setNotice({ text: done })
+  }
+
+  const replaceHere = {
+    title: `Replace the ${game.name} save on this device?`,
+    keep: 'Keep it',
+    act: 'Replace save',
+  }
+  const lostHere = device && `takes the place of the one here: ${summary(device)}. ${elsewhere ? 'That one belongs to another account. ' : ''}${FOREVER}`
+
+  const upload = () => {
+    const body = uploadBody(game, device!)
+    if (!body) return setNotice({ text: `This save is over ${size(MAX_SAVE_BYTES)}, so it can only stay on this device.`, failed: true })
+    start(
+      {
+        title: cloud ? `Replace the ${game.name} cloud save?` : `Upload another account’s ${game.name} save?`,
+        detail: [
+          elsewhere && `The save on this device belongs to another account. Uploading makes it ${user!.name}’s.`,
+          cloud && `This device’s save (${summary(device!)}) takes the place of the cloud one, saved ${ago(cloud.updatedAt)}. ${FOREVER}`,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        keep: cloud ? 'Keep cloud save' : 'Keep separate',
+        act: cloud ? 'Replace cloud save' : 'Upload save',
+        failure: 'Could not upload the save. Check your connection and try again.',
+        run: async () => finish(await uploadDevice(game, user!, body, standing), 'cloud', 'Uploaded to the cloud.'),
+      },
+      !!cloud || !!elsewhere,
+    )
+  }
+
+  const restore = () =>
+    start(
+      {
+        ...replaceHere,
+        detail: `The cloud save, saved ${ago(cloud!.updatedAt)}, ${lostHere}`,
+        failure: 'Could not restore the save. Check your connection and try again.',
+        run: async () => finish(await restoreCloud(game, user!, standing), 'device', 'Restored to this device.'),
+      },
+      !!device,
+    )
+
+  const bringIn = () =>
+    start(
+      {
+        ...replaceHere,
+        detail: `The save in the file (${summary(backup!)}) ${lostHere}`,
+        failure: 'Could not import the save. This browser may be out of space.',
+        run: async () => finish(await importBackup(game, user, backup!, standing), 'device', 'Imported to this device.'),
+      },
+      !!device,
+    )
+
+  const remove = () => {
+    const hasOther = side === 'cloud' ? device : cloud
+    start(
+      {
+        title: `Delete the ${game.name} save ${side === 'cloud' ? 'from the cloud' : 'from this device'}?`,
+        detail: !hasOther
+          ? 'This is the only copy, and it cannot be brought back. Export it first if you might want it.'
+          : side === 'cloud'
+            ? 'The copy on this device stays, and goes back up the next time you play signed in. Your account and play stats stay too.'
+            : 'The cloud copy stays, and comes back the next time you play signed in.',
+        keep: 'Keep it',
+        act: 'Delete save',
+        failure: 'Could not confirm deletion. Check your connection and try again.',
+        async run() {
+          if (side === 'cloud') return deleteSave(game.id, user!.id)
+          for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
+          await refresh()
+        },
+      },
+      true,
+    )
+  }
+
+  async function choose(chosen: File) {
+    const read = await readBackup(game, chosen)
+    const failed = typeof read === 'string'
+    setBackup(failed ? undefined : read)
+    setNotice(failed ? { text: read, failed } : undefined)
+  }
+
+  function cancelImport() {
+    setBackup(undefined)
+    setNotice(undefined)
+    importKey.current!.focus()
+  }
+
+  const apart = user && !standing.verifiedCloudText
+  const canUpload = apart && device && cloudText(game, device)
+  const canRestore = apart && cloud
+
   return (
     <div className="inspector" data-group>
-      <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`}>
+      <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
         <button type="button" role="tab" aria-selected={side === 'cloud'} onClick={() => setPicked('cloud')}>
           <span>Cloud</span>
           <strong>{cloud ? `Saved ${ago(cloud.updatedAt)}` : 'No save'}</strong>
@@ -215,68 +430,90 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
       >
         {save ? text : empty}
       </pre>
+      {backup ? (
+        <section
+          // Its own element, so that its key takes the focus when it replaces the sync controls.
+          key="import"
+          className="strip"
+          aria-label="Save to import"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            // Otherwise Escape leaves the page.
+            event.preventDefault()
+            cancelImport()
+          }}
+        >
+          <div>
+            <strong>{summary(backup)}</strong>
+            <p className="file">{backup.name}</p>
+            <p>
+              {device ? `Replaces the save on this device: ${summary(device)}.` : 'There is no save on this device yet.'}
+              {cloud && ' The cloud save stays as it is.'}
+            </p>
+          </div>
+          <div className="keys">
+            <button className="key" type="button" onClick={cancelImport}>
+              Cancel
+            </button>
+            <button className="key main" type="button" autoFocus onClick={bringIn}>
+              Import save
+            </button>
+          </div>
+        </section>
+      ) : (
+        (canUpload || canRestore) && (
+          <section key="sync" className="strip" aria-label="Sync">
+            <p>
+              {!canRestore
+                ? 'This save is only on this device.'
+                : !canUpload
+                  ? 'This save is only in the cloud.'
+                  : 'The two copies are different.'}
+            </p>
+            <div className="keys">
+              {canUpload && (
+                <button className="key" type="button" onClick={upload}>
+                  Upload to cloud
+                </button>
+              )}
+              {canRestore && (
+                <button className="key" type="button" onClick={restore}>
+                  Restore from cloud
+                </button>
+              )}
+            </div>
+          </section>
+        )
+      )}
+      <Note notice={notice} />
       <div className="keys">
         <button className="key" type="button" disabled={!save} onClick={() => void exportSave(game, standing, side)}>
           <Icon name="export" />
           Export JSON
         </button>
-        <button className="key danger" type="button" disabled={!save} onClick={() => confirm.current!.showModal()}>
+        <button className="key" type="button" ref={importKey} onClick={() => file.current!.click()}>
+          <Icon name="import" />
+          Import JSON
+        </button>
+        <button className="key danger" type="button" disabled={!save} onClick={remove}>
           <Icon name="delete" />
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
         </button>
       </div>
-      <ConfirmDelete key={side} ref={confirm} account={account} game={game} side={side} hasOther={side === 'cloud' ? !!device : !!cloud} />
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        aria-label={`${game.name} save file`}
+        hidden
+        onChange={({ target }) => {
+          const [chosen] = target.files!
+          if (chosen) void choose(chosen)
+          // Choosing the same file again counts as a change.
+          target.value = ''
+        }}
+      />
+      {question && <Confirm question={question} onClose={() => setQuestion(undefined)} />}
     </div>
   )
 }
-
-function ConfirmDelete({ ref, account, game, side, hasOther }: {
-  ref: RefObject<HTMLDialogElement | null>
-  account: Account
-  game: Game
-  side: Side
-  hasOther: boolean
-}) {
-  const [failed, setFailed] = useState(false)
-  const consequence = !hasOther
-    ? 'This is the only copy, and it cannot be brought back. Export it first if you might want it.'
-    : side === 'cloud'
-      ? 'The copy on this device stays, and goes back up the next time you play signed in. Your account and play stats stay too.'
-      : 'The cloud copy stays, and comes back the next time you play signed in.'
-
-  async function remove() {
-    try {
-      if (side === 'cloud') await deleteSave(game.id, account.user!.id)
-      else {
-        for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
-        await refresh()
-      }
-      ref.current?.close()
-    } catch {
-      setFailed(true)
-    }
-  }
-
-  return (
-    <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" onClose={() => setFailed(false)}>
-      <h2 id="confirm-title">
-        Delete the {game.name} save {side === 'cloud' ? 'from the cloud' : 'from this device'}?
-      </h2>
-      <p>{consequence}</p>
-      {failed && (
-        <p className="notice" role="alert">
-          Could not confirm deletion. Check your connection and try again.
-        </p>
-      )}
-      <div className="keys">
-        <button className="key" type="button" autoFocus onClick={() => ref.current!.close()}>
-          Keep it
-        </button>
-        <button className="key danger" type="button" onClick={() => void remove()}>
-          Delete save
-        </button>
-      </div>
-    </dialog>
-  )
-}
-

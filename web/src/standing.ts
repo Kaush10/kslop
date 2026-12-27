@@ -1,39 +1,61 @@
 import { type GameId, type GameRecord, keyStorage, type PlaySummary, readLocalPlay, type SaveInfo } from 'kslop'
 import { etagOf } from 'kslop/contract'
+import { readNote } from 'kslop/storage'
 import type { Account } from './account'
-import { type Game, GAMES } from './catalog'
+import { type Game, GAMES, WIRT_RECORDS } from './catalog'
 
 /** This browser's own copy of a save. The games share this site's origin, so the storefront can read them. */
 export interface DeviceSave {
   text: string
   bytes: number
   progress: PlaySummary | null
+  /** The account it belongs to, which may not be the one signed in. Null for a guest's. */
+  owner: string | null
 }
 
 const encoder = new TextEncoder()
+export const bytesOf = (text: string) => encoder.encode(text).length
+
+/** The key the SDK files its notes about a game's save under. */
+export const noteName = (game: Game) => [game.saveKey].flat()[0]!
 
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
     const save: unknown = typeof game.saveKey === 'string' ? JSON.parse(localStorage.getItem(game.saveKey) ?? 'null') : keyStorage(game.saveKey).read()
     if (typeof save !== 'object' || save === null) return null
     const text = JSON.stringify(save)
-    return { text, bytes: encoder.encode(text).length, progress: game.progress(save as Record<string, unknown>) }
+    return {
+      text,
+      bytes: bytesOf(text),
+      progress: game.progress(save as Record<string, unknown>),
+      owner: readNote(noteName(game))?.userId ?? null,
+    }
   } catch {
     return null
   }
 }
 
-// Wirt Dash syncs records in a fixed order. Settings and ghosts belong to the device.
 function wirtRecords(save: Record<string, unknown>) {
   const records: Record<string, unknown> = {}
-  for (const key of ['best', 'trials', 'tapes', 'scores', 'splits', 'sections']) {
+  for (const key of WIRT_RECORDS) {
     const values = save[key]
     if (values && typeof values === 'object' && Object.keys(values).length) {
       records[key] = Object.fromEntries(Object.entries(values).sort(([a], [b]) => Number(a) - Number(b)))
     }
   }
   if (typeof save.legacyTrack === 'number' && save.legacyTrack > 1) records.legacyTrack = save.legacyTrack
-  return JSON.stringify(records)
+  return Object.keys(records).length ? JSON.stringify(records) : null
+}
+
+/** A NIGHTLINE 90 ghost stays on its device. On its own it can be larger than the cloud takes. */
+export const withoutGhost = (save: unknown) => JSON.stringify(save, (key, value) => (key === 'replay' ? undefined : value))
+
+/** What the game itself would upload from this device, as the same text, or null when there is no progress to send. */
+export function cloudText(game: Game, { text }: DeviceSave): string | null {
+  if (!game.isSetting) return text
+  const save = JSON.parse(text) as Record<string, unknown>
+  if (game.id === 'wirt-dash') return wirtRecords(save)
+  return withoutGhost(Object.fromEntries(Object.entries(save).filter(([field]) => !game.isSetting!(field))))
 }
 
 export async function verifySave(record: GameRecord) {
@@ -42,8 +64,8 @@ export async function verifySave(record: GameRecord) {
   if (!save || !game) return record
   const device = readDeviceSave(game)
   if (!device) return record
-  if (gameId !== 'wirt-dash' && device.bytes !== save.bytes) return record
-  const text = gameId === 'wirt-dash' ? wirtRecords(JSON.parse(device.text)) : device.text
+  const text = cloudText(game, device)
+  if (text === null || bytesOf(text) !== save.bytes) return record
   const etag = await etagOf(save.schemaVersion, text).catch(() => null)
   return etag === save.etag ? { ...record, verifiedText: device.text, verifiedCloudText: text } : record
 }

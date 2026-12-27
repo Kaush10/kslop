@@ -1,30 +1,48 @@
 import type { Json } from 'kslop/contract'
 import { fetchSave, refresh } from './account'
-import type { Game } from './catalog'
-import type { Standing } from './standing'
+import { type Game, GAMES } from './catalog'
+import type { Standing, Standings } from './standing'
 
 export type Side = 'cloud' | 'device'
 
-/** The save itself as readable JSON, the same shape the game keeps. */
-export async function readSave(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<string> {
-  const save: Json =
-    side === 'cloud'
-      ? verifiedCloudText
-        ? JSON.parse(verifiedCloudText)
-        : (await fetchSave(game.id, cloud?.etag)).payload
-      : JSON.parse(device!.text)
-  return JSON.stringify(save, null, 2)
+/** The cloud save, or this device's when that is the only one. */
+export const preferred = ({ cloud }: Standing): Side => (cloud ? 'cloud' : 'device')
+
+async function readPayload(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<Json> {
+  if (side === 'device') return JSON.parse(device!.text)
+  return verifiedCloudText ? JSON.parse(verifiedCloudText) : (await fetchSave(game.id, cloud?.etag)).payload
 }
 
-/** Downloads the cloud save, or this device's when that is the only one. */
-export async function exportSave(game: Game, standing: Standing, side: Side = standing.cloud ? 'cloud' : 'device'): Promise<void> {
-  // If the API has gone, the top bar changes to say so.
-  const text = await readSave(game, standing, side).catch(refresh)
-  if (!text) return
+const pretty = (value: unknown) => JSON.stringify(value, null, 2)
+
+/** The save itself as readable JSON, the same shape the game keeps. */
+export const readSave = async (game: Game, standing: Standing, side: Side) => pretty(await readPayload(game, standing, side))
+
+function download(name: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = `${game.id}-${side}-save.json`
+  link.download = name
   link.click()
   URL.revokeObjectURL(url)
+}
+
+export async function exportSave(game: Game, standing: Standing, side: Side = preferred(standing)): Promise<void> {
+  // If the API has gone, the top bar changes to say so.
+  const text = await readSave(game, standing, side).catch(refresh)
+  if (text) download(`${game.id}-${side}-save.json`, text)
+}
+
+export const savedGames = (standings: Standings) => GAMES.filter(({ id }) => standings[id].cloud ?? standings[id].device)
+
+/** Downloads one file with a save from every game that has one, and which copy each is. All of them, or it fails. */
+export async function exportAll(standings: Standings): Promise<void> {
+  const saves = await Promise.all(
+    savedGames(standings).map(async (game) => {
+      const source = preferred(standings[game.id])
+      return [game.id, { source, save: await readPayload(game, standings[game.id], source) }]
+    }),
+  )
+  const exportedAt = new Date().toISOString()
+  download(`kslop-saves-${exportedAt.slice(0, 19).replaceAll(':', '-')}.json`, pretty({ exportedAt, saves: Object.fromEntries(saves) }))
 }

@@ -73,7 +73,7 @@ export interface SyncNote {
   schemaVersion: number
 }
 
-const noteKey = (saveKey: string) => `kslop.sync.${saveKey}`
+export const noteKey = (saveKey: string) => `kslop.sync.${saveKey}`
 const playKey = (gameId: GameId) => `kslop.play.${gameId}`
 
 export const readNote = (saveKey: string) => readJson(noteKey(saveKey)) as unknown as SyncNote | null
