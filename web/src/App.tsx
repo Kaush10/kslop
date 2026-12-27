@@ -6,6 +6,7 @@ import { focusOn, listenForKeys, preloadNav, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
 import { back, paths, useRoute } from './router'
+import type { Shortcuts as ShortcutsSheet } from './Shortcuts'
 import { allStandings } from './standing'
 import { Icon, Link } from './ui'
 
@@ -21,6 +22,12 @@ export function App() {
   const standings = useMemo(() => allStandings(account), [account])
   // The storefront opens on the game played last.
   const [spotlight, setSpotlight] = useState(() => lastPlayed(standings, true) ?? GAMES[0]!)
+
+  const [Sheet, setSheet] = useState<typeof ShortcutsSheet>()
+  const showShortcuts = () =>
+    void import('./Shortcuts')
+      .then(({ Shortcuts }) => document.querySelector('dialog[open]') || setSheet(() => Shortcuts))
+      .catch(() => {})
 
   const routeView = useRef(route.view)
   routeView.current = route.view
@@ -56,7 +63,7 @@ export function App() {
     return () => removeEventListener('load', preload)
   }, [])
 
-  useEffect(() => listenForKeys(() => routeView.current !== 'home' && back()), [])
+  useEffect(() => listenForKeys(() => routeView.current !== 'home' && back(), showShortcuts), [])
 
   useEffect(() => {
     // Nothing runs until a controller is there, and it stops when the last one goes.
@@ -85,25 +92,37 @@ export function App() {
         (GameView ? <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} /> : <Missing title={route.game.name} />)}
       {route.view === 'saves' && (Saves ? <Saves first={route.game} account={account} standings={standings} /> : <Missing title="Saves" />)}
       {route.view === 'support' && (Support ? <Support /> : <Missing title="Support" />)}
-      <footer className="legend" aria-hidden="true">
-        <span>
+      <footer className="legend">
+        <button
+          type="button"
+          onClick={({ currentTarget }) => {
+            // Safari does not focus a button that is clicked, and then has nowhere to go back to.
+            currentTarget.focus()
+            showShortcuts()
+          }}
+        >
+          <kbd aria-hidden="true">?</kbd>
+          Shortcuts
+        </button>
+        <span aria-hidden="true">
           <kbd>←</kbd>
           <kbd>→</kbd>
           <kbd>↑</kbd>
           <kbd>↓</kbd>
           Move
         </span>
-        <span>
+        <span aria-hidden="true">
           <kbd>Enter</kbd>
           {route.view === 'home' ? 'Open' : 'Choose'}
         </span>
         {route.view !== 'home' && (
-          <span>
+          <span aria-hidden="true">
             <kbd>Esc</kbd>
             Back
           </span>
         )}
       </footer>
+      {Sheet && <Sheet onClose={() => setSheet(undefined)} />}
     </>
   )
 }

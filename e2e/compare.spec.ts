@@ -1,0 +1,192 @@
+import type { Page } from '@playwright/test'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, shifted, signIn, STORE, test, watchShifts } from './player'
+
+const HOUR = 3_600_000
+const night = (stars: Record<string, number>, rest: object = {}) => ({ version: 1, career: { credits: 10, stars }, ...rest })
+
+const sync = (page: Page) => page.getByRole('region', { name: 'Sync' })
+const reading = (page: Page, name: string) => sync(page).locator('.compare > div').filter({ hasText: name })
+const differs = (page: Page) => page.getByRole('region', { name: 'What differs' })
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+async function openSaves(page: Page, hash: string) {
+  await page.goto(`${STORE}saves/${hash}`)
+  await expect(page.locator('.account')).toHaveAttribute('data-status', 'signed-in')
+  await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
+}
+
+/** Plays on here after the two agreed, `ms` after the cloud's copy was saved. */
+async function playOn(page: Page, key: string, save: object, ms: number) {
+  const { savedAt, note } = await page.evaluate((key) => {
+    const note = JSON.parse(localStorage.getItem(`kslop.sync.${key}`)!)
+    return { savedAt: Date.now(), note }
+  }, key)
+  await keep(page, { [key]: save, [`kslop.sync.${key}`]: { ...note, savedAt: savedAt + ms } })
+}
+
+test('a save played on here shows how far ahead it is, then each value that changed', async ({ page }, info) => {
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  // The settings are this device's own, so they are not part of the difference.
+  await playOn(page, 'nightline90', night({ 'hub-0': 3, 'hub-1': 10 }, { volume: 0.2 }), 2 * HOUR)
+
+  const requests: string[] = []
+  page.on('request', (request) => requests.push(new URL(request.url()).pathname))
+  let answer = () => {}
+  const asked = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(`${API}/api/saves/nightline-90`, async (route) => {
+    await asked
+    await route.continue()
+  })
+  await openSaves(page, '#nightline-90')
+  await expect(sync(page)).toContainText('This device has changed since the last sync.')
+  await expect(reading(page, 'Progress')).toContainText('This device is 25% further')
+  await expect(reading(page, 'Progress')).toContainText('Cloud: 1 of 48 stars')
+  await expect(reading(page, 'Progress')).toContainText('This device: 13 of 48 stars')
+  await expect(reading(page, 'Saved')).toContainText('This device is 2 hours newer')
+  await expect(reading(page, 'Synced size')).toContainText('This device is 11 bytes larger')
+  expect(requests.filter((path) => path.includes('/Diff-'))).toEqual([])
+
+  const see = button(page, 'See changes')
+  await see.scrollIntoViewIfNeeded()
+  const before = await see.boundingBox()
+  // The cloud copy is still on its way to the panel above. Both wait for the same answer.
+  await see.click()
+  await expect(differs(page)).toBeVisible()
+  answer()
+  await expect(differs(page)).toContainText('1 changed, 1 only on this device')
+  await expect(differs(page).getByRole('row')).toHaveText(['ValueCloudThis device', 'career › stars › hub-013', 'career › stars › hub-1Not there10'])
+  await expect(button(page, 'Hide changes')).toHaveAttribute('aria-expanded', 'true')
+  expect(await button(page, 'Hide changes').boundingBox()).toMatchObject({ x: before!.x, y: before!.y })
+  expect(requests.filter((path) => path === '/api/saves/nightline-90')).toHaveLength(1)
+  expect(requests.filter((path) => path.includes('/Diff-'))).toHaveLength(1)
+  await expectNoSidewaysScroll(page)
+  await page.unrouteAll({ behavior: 'wait' })
+  await sync(page).screenshot({ path: `test-results/screens/compare-device-${info.project.name}.png`, scale: 'device' })
+
+  // In the table the arrows scroll. On the key that opened it, they move.
+  await differs(page).focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(differs(page)).toBeFocused()
+  await button(page, 'Hide changes').focus()
+  await page.keyboard.press('Enter')
+  await expect(differs(page)).toHaveCount(0)
+  await expect(see).toBeFocused()
+})
+
+test('a save played on elsewhere says the cloud leads, and restoring it still asks first', async ({ page }) => {
+  await signIn(page, newName())
+  const etag = await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+  await playOn(page, 'cyberworlds.journey', { zenith: { awakened: true } }, -72 * HOUR)
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, etag)
+  await openSaves(page, '#cyberworlds')
+  await expect(sync(page)).toContainText('The cloud has changed since the last sync.')
+  await expect(reading(page, 'Progress')).toContainText('Cloud is 14% further')
+  await expect(reading(page, 'Saved')).toContainText('Cloud is 3 days newer')
+  await expect(reading(page, 'Synced size')).toContainText('Cloud is 26 bytes larger')
+  await button(page, 'See changes').click()
+  await expect(differs(page)).toContainText('1 only in the cloud')
+
+  await button(page, 'Restore from cloud').click()
+  await expect(page.getByRole('dialog', { name: 'Replace the Cyberworlds save on this device?' })).toBeVisible()
+  await button(page, 'Replace save').click()
+  await expect(page.getByText('Restored to this device.')).toBeVisible()
+  await expect(sync(page)).toHaveCount(0)
+})
+
+test('copies that both moved on are compared, and the comparison never lets a stale choice through', async ({ page }, info) => {
+  allowConsole(page, /status of 412/)
+  await signIn(page, newName())
+  const etag = await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 2 }, { cars: ['classic', 'coupe'] }) })
+  await putSave(page, 'nightline-90', night({ 'hub-0': 2 }, { best: { score: 1200 } }), etag)
+  await openSaves(page, '#nightline-90')
+  await expect(sync(page)).toContainText('The two copies are different.')
+  await expect(reading(page, 'Progress')).toContainText('The same')
+  // This save was made by a game that keeps no time.
+  await expect(reading(page, 'Saved')).toContainText('This device: Not known')
+  await button(page, 'See changes').click()
+  await expect(differs(page)).toContainText('1 only in the cloud, 1 only on this device')
+  await expect(differs(page)).toContainText('best{"score":1200}Not there')
+  await expect(differs(page)).toContainText('carsNot there["classic","coupe"]')
+  await expectNoSidewaysScroll(page)
+  await page.locator('.inspector').screenshot({ path: `test-results/screens/compare-apart-${info.project.name}.png`, scale: 'device' })
+
+  // The cloud moves again while the player is reading.
+  await button(page, 'Upload to cloud').click()
+  const moved = night({ 'hub-0': 3 })
+  await putSave(page, 'nightline-90', moved, (await getSave(page, 'nightline-90'))!.etag)
+  await button(page, 'Replace cloud save').click()
+  await expect(page.getByText('A save changed while you were choosing, so nothing was replaced.')).toBeVisible()
+  expect((await getSave(page, 'nightline-90'))!.payload).toEqual(moved)
+  // The open comparison follows the new cloud copy.
+  await expect(differs(page)).toContainText('career › stars › hub-032')
+
+  await button(page, 'Upload to cloud').click()
+  await button(page, 'Replace cloud save').click()
+  await expect(page.getByText('Uploaded to the cloud.')).toBeVisible()
+  await expect(sync(page)).toHaveCount(0)
+})
+
+test('a comparison that cannot be read says so, and works when opened again', async ({ page }) => {
+  allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 2 }) })
+  await page.route(`${API}/api/saves/nightline-90`, (route) => route.abort())
+  await openSaves(page, '#nightline-90')
+  await button(page, 'See changes').click()
+  await expect(differs(page).getByRole('alert')).toContainText('The two could not be compared.')
+  await page.unrouteAll({ behavior: 'wait' })
+  await button(page, 'Hide changes').click()
+  await button(page, 'See changes').click()
+  await expect(differs(page)).toContainText('1 changed')
+})
+
+test('a game’s page counts sessions on both sides, dates the last one, and goes straight to its save', async ({ page }, info) => {
+  await watchShifts(page)
+  await signIn(page, newName())
+  const playbar = page.locator('.playbar')
+  await page.goto(`${STORE}games/wirt-dash/`)
+  await expect(playbar).toContainText('None recorded')
+  await expect(playbar).toContainText('No save yet')
+  await expect(playbar.getByRole('button', { name: 'Manage save' })).toBeDisabled()
+
+  const played = Date.UTC(2026, 11, 20, 18, 30)
+  await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 2 }), 'kslop.play.nightline-90': { lastPlayedAt: played, sessions: 7, summary: null } })
+
+  // The account arrives late, and nothing moves when it does.
+  let answer = () => {}
+  const asked = new Promise<void>((resolve) => (answer = resolve))
+  await page.route(`${API}/auth/session?*`, async (route) => {
+    await asked
+    await route.continue()
+  })
+  await page.goto(`${STORE}games/nightline-90/`)
+  await expect(playbar).toContainText('Checking')
+  await expect(playbar).toContainText('7 on this device')
+  const exact = await page.evaluate((at) => new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(at), played)
+  await expect(playbar).toContainText(exact)
+  const boxes = () => playbar.locator('dl > div, .key').evaluateAll((nodes) => nodes.map((node) => JSON.stringify(node.getBoundingClientRect())))
+  const before = await boxes()
+  await postStats(page, 'nightline-90', { label: '1 of 48 stars' })
+  await postStats(page, 'nightline-90', { label: '1 of 48 stars' })
+  answer()
+  await expect(playbar.locator('.light')).toHaveText('Local newer')
+  await expect(playbar).toContainText('In cloud just now')
+  await expect(playbar).toContainText('2 in the cloud')
+  await expect(playbar).toContainText('7 on this device')
+  await expect(playbar.locator('time')).toHaveText('just now')
+  expect(await boxes()).toEqual(before)
+  expect(await shifted(page)).toBeLessThanOrEqual(0.001)
+  await expectNoSidewaysScroll(page)
+  // Nothing in a column runs into the next one.
+  expect(await playbar.locator('dd').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth).length)).toBe(0)
+  await page.screenshot({ path: `test-results/screens/game-sessions-${info.project.name}.png`, scale: 'device' })
+
+  await playbar.getByRole('link', { name: 'Manage save' }).click()
+  await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+  await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toHaveAttribute('aria-expanded', 'true')
+  await expect(sync(page)).toContainText('This device has changed since the last sync.')
+})

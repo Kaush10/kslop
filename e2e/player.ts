@@ -84,7 +84,37 @@ export async function postStats(page: Page, game: GameId, summary: PlaySummary) 
   expect(response.status()).toBe(200)
 }
 
+/** Leaves entries in this browser's storage, as JSON. */
+export const keep = (page: Page, entries: Record<string, unknown>) =>
+  page.evaluate(
+    (entries) => entries.forEach(([key, text]) => localStorage.setItem(key!, text!)),
+    Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]),
+  )
+
+/** What the SDK leaves behind once this device and the cloud agree on a save. */
+export async function agree(page: Page, game: GameId, key: string, save: Json) {
+  await putSave(page, game, save)
+  const { user } = await (await page.request.get(`${API}/auth/session`)).json()
+  const { etag } = (await getSave(page, game))!
+  await keep(page, { [key]: save, [`kslop.sync.${key}`]: { userId: user.id, etag, sent: null, deferred: null, savedAt: null, schemaVersion: 1 } })
+  return etag
+}
+
 /** Nothing sticks out of the side of the screen. */
 export async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 }
+
+/** Adds up every shift the player did not cause. Chromium alone reports them, so elsewhere this is 0. */
+export const watchShifts = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { shifted: number }
+    w.shifted = 0
+    if (!PerformanceObserver.supportedEntryTypes.includes('layout-shift')) return
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as (PerformanceEntry & { value: number; hadRecentInput: boolean })[]) {
+        if (!entry.hadRecentInput) w.shifted += entry.value
+      }
+    }).observe({ type: 'layout-shift', buffered: true })
+  })
+export const shifted = (page: Page) => page.evaluate(() => (window as unknown as { shifted: number }).shifted)

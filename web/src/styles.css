@@ -654,10 +654,21 @@ kbd {
   font-size: 20px;
 }
 
+/* Every column keeps its width and its second line, so nothing moves when the account arrives. */
 .playbar dl {
-  display: flex;
+  display: grid;
   flex: 1;
-  gap: 36px;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr);
+  gap: 16px 20px;
+}
+
+.playbar small {
+  display: block;
+  min-height: 1lh;
+  color: var(--ash);
+  font-size: 14px;
+  font-weight: 450;
+  white-space: normal;
 }
 
 .playbar dt,
@@ -672,8 +683,29 @@ kbd {
 }
 
 .playbar .progress {
-  width: 120px;
-  margin-top: 5px;
+  max-width: 120px;
+  margin-top: 9px;
+}
+
+@media (max-width: 1439px) {
+  .playbar {
+    flex-wrap: wrap;
+  }
+
+  .playbar dl {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .playbar .keys {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 833px) {
+  .playbar dl {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 /* The big picture on the left. On the right, the words at the top and the thumbnails along its bottom edge. */
@@ -1001,9 +1033,31 @@ kbd {
   min-width: 0;
 }
 
+.compare {
+  flex: 1 0 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 20px;
+}
+
+.compare dt,
+.compare span {
+  display: block;
+  color: var(--ash);
+  font-size: 14px;
+}
+
+.diff {
+  flex: 1 0 100%;
+}
+
 .strip strong {
   font-size: 18px;
   font-weight: 650;
+}
+
+.compare strong {
+  font-size: 16px;
 }
 
 .strip p {
@@ -1279,10 +1333,18 @@ kbd {
     view-transition-name: legend;
   }
 
-  .legend span {
+  .legend > * {
     display: flex;
     align-items: center;
     gap: 7px;
+  }
+
+  .legend button {
+    margin-right: auto;
+  }
+
+  .legend button:hover {
+    color: var(--bone);
   }
 }
 
@@ -1340,19 +1402,6 @@ kbd {
     grid-template-columns: 1fr 1fr;
     gap: 24px 18px;
     padding-bottom: 32px;
-  }
-
-  .playbar {
-    flex-wrap: wrap;
-  }
-
-  .playbar dl {
-    order: 1;
-    flex-basis: 100%;
-  }
-
-  .playbar .keys {
-    margin-left: auto;
   }
 
   .details {
@@ -1579,14 +1628,12 @@ kbd {
     padding: 0 10px;
   }
 
-  .playbar dl {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px 20px;
+  .playbar dl > :nth-child(n + 3) {
+    grid-column: 1 / -1;
   }
 
-  .playbar dl > :last-child {
-    grid-column: 1 / -1;
+  .playbar .progress {
+    max-width: none;
   }
 
   .details {

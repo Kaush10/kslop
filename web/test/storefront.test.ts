@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
 import { cloudText } from '../src/check'
 import { checkSave } from '../src/check-save'
+import { changes } from '../src/Diff'
 import { distance } from '../src/nav'
 import { noteKey } from 'kslop/storage'
 import { ago, readDeviceSave, standing } from '../src/standing'
@@ -185,5 +186,24 @@ describe('which copy of a save is newer', () => {
   it('makes no claim about a save that never synced, or is someone else’s', async () => {
     expect(await words(here, older, null)).toBe('Copies differ')
     expect(await words(here, older, { userId: 'someone', etag: await tag(older) })).toBe('Copies differ')
+  })
+})
+
+describe('what differs between two copies', () => {
+  it('names each value by where it is, and which side has it', () => {
+    const cloud = { money: 900, cars: ['classic'], career: { stars: { 'hub-0': 1, 'hub-1': 2 } }, best: null }
+    const device = { career: { stars: { 'hub-0': 3, 'hub-1': 2 } }, cars: ['classic', 'coupe'], best: { score: 9 }, day: 4 }
+    expect(changes(cloud, device)).toEqual([
+      { path: ['money'], cloud: 900, device: undefined },
+      { path: ['cars', '1'], cloud: undefined, device: 'coupe' },
+      { path: ['career', 'stars', 'hub-0'], cloud: 1, device: 3 },
+      { path: ['best'], cloud: null, device: { score: 9 } },
+      { path: ['day'], cloud: undefined, device: 4 },
+    ])
+  })
+
+  it('does not count the order of fields, but does tell a list from a table', () => {
+    expect(changes({ a: 1, b: { c: 2, d: 3 } }, { b: { d: 3, c: 2 }, a: 1 })).toEqual([])
+    expect(changes({ a: [] }, { a: {} })).toEqual([{ path: ['a'], cloud: [], device: {} }])
   })
 })

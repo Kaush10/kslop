@@ -1,17 +1,17 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { lazy, type Ref, Suspense, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { bytesOf, cloudText } from './check'
-import { deleteAccount, deleteSave, signInResult, signInUrl, signOut } from './cloud'
+import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
 import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { focusOn, usingKeyboard } from './focus'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
-import { ago, noteName, type Standings } from './standing'
+import { ago, exact, noteName, readCachedNote, type Standing, type Standings } from './standing'
 import { type Backup, importBackups, readBackup, restoreCloud, size, unchanged, uploadBody, uploadDevice } from './sync'
 import { Light, theme } from './ui'
 
@@ -261,6 +261,9 @@ function DeleteAccount({ user }: { user: User }) {
   )
 }
 
+/** For a box these keys scroll. */
+const scrolls = (event: KeyboardEvent) => /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
+
 /** 16 blocks, like a memory card. */
 const Meter = ({ bytes }: { bytes: number }) => (
   <span className="meter" role="img" aria-label={`${size(bytes)} of ${size(MAX_SAVE_BYTES)} used`}>
@@ -362,12 +365,88 @@ function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButton
   )
 }
 
+/** Which copy leads by `by`, and by how much. */
+const lead = (by: number, how: (by: number) => string) => (by ? `${by > 0 ? 'This device is' : 'Cloud is'} ${how(Math.abs(by))}` : 'The same')
+
+const longer = (ms: number) => {
+  const minutes = ms / 60_000
+  const [n, name] = minutes < 60 ? [minutes, 'minute'] : minutes < 1440 ? [minutes / 60, 'hour'] : [minutes / 1440, 'day']
+  const whole = Math.round(n)
+  return whole ? `${whole} ${name}${whole === 1 ? '' : 's'} newer` : 'seconds newer'
+}
+
+/** How far apart two copies are, and on request every value in which they differ. Only what syncs is compared. */
+function Comparison({ game, standing: { cloud, device }, children }: { game: Game; standing: Standing; children: ReactNode }) {
+  const text = cloudText(game, device!)!
+  const { etag, bytes, updatedAt, progress } = cloud!
+  const savedAt = readCachedNote(noteName(game))?.savedAt
+  const here = bytesOf(text)
+  const [open, setOpen] = useState(false)
+  const [view, setView] = useState<ReactNode>()
+
+  useEffect(() => {
+    if (!open) return
+    let current = true
+    Promise.all([import('./Diff'), fetchSave(game.id, etag)]).then(
+      ([{ Diff }, { payload }]) => current && setView(<Diff cloud={payload} device={JSON.parse(text)} />),
+      () =>
+        current &&
+        setView(
+          <p className="notice" role="alert">
+            The two could not be compared. Check your connection, then open this again.
+          </p>,
+        ),
+    )
+    return () => {
+      current = false
+    }
+  }, [open, game, etag, text])
+
+  const rows = [
+    [
+      'Progress',
+      progress === undefined ? 'Not known' : lead(Math.round(((device!.progress?.progress ?? 0) - (progress?.progress ?? 0)) * 100), (by) => `${by}% further`),
+      progress === undefined ? 'Not known' : (progress?.label ?? 'Just started'),
+      device!.progress?.label ?? 'Just started',
+    ],
+    ['Saved', savedAt ? lead(savedAt - updatedAt, longer) : 'Not known', exact(updatedAt), savedAt ? exact(savedAt) : 'Not known'],
+    ['Synced size', lead(here - bytes, (by) => `${size(by)} larger`), size(bytes), size(here)],
+  ]
+  return (
+    <>
+      <dl className="compare">
+        {rows.map(([name, difference, there, local]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              <strong>{difference}</strong>
+              <span>Cloud: {there}</span>
+              <span>This device: {local}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="keys">
+        <button className="key" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? 'Hide changes' : 'See changes'}
+        </button>
+        {children}
+      </div>
+      {open && (
+        <div className="json diff" role="region" aria-label="What differs" tabIndex={0} onKeyDown={scrolls}>
+          {view}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** Where Tab and the arrow keys come in to a set of tabs. */
 const stop = (selected: boolean) => ({ tabIndex: selected ? 0 : -1, 'data-entry': selected || undefined })
 
 function Inspector({ game, account, standings }: { game: Game; account: Account; standings: Standings }) {
   const standing = standings[game.id]
-  const { cloud, device } = standing
+  const { cloud, device, copies } = standing
   const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
@@ -507,6 +586,16 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const apart = user && !standing.verifiedCloudText
   const canUpload = apart && device && cloudText(game, device)
   const canRestore = apart && cloud
+  const uploadKey = (
+    <button className="key" type="button" onClick={upload}>
+      Upload to cloud
+    </button>
+  )
+  const restoreKey = (
+    <button className="key" type="button" onClick={restore}>
+      Restore from cloud
+    </button>
+  )
 
   return (
     <div className="inspector" data-group>
@@ -530,8 +619,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         role="tabpanel"
         aria-label="Save contents"
         tabIndex={0}
-        // In here these keys scroll.
-        onKeyDown={(event) => /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()}
+        onKeyDown={scrolls}
       >
         {save ? text : empty}
       </pre>
@@ -559,20 +647,20 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
                 ? 'This save is only on this device.'
                 : !canUpload
                   ? 'This save is only in the cloud.'
-                  : 'The two copies are different.'}
+                  : copies === 'device'
+                    ? 'This device has changed since the last sync.'
+                    : copies === 'cloud'
+                      ? 'The cloud has changed since the last sync.'
+                      : 'The two copies are different.'}
             </p>
-            <div className="keys">
-              {canUpload && (
-                <button className="key" type="button" onClick={upload}>
-                  Upload to cloud
-                </button>
-              )}
-              {canRestore && (
-                <button className="key" type="button" onClick={restore}>
-                  Restore from cloud
-                </button>
-              )}
-            </div>
+            {canUpload && canRestore ? (
+              <Comparison game={game} standing={standing}>
+                {uploadKey}
+                {restoreKey}
+              </Comparison>
+            ) : (
+              <div className="keys">{canUpload ? uploadKey : restoreKey}</div>
+            )}
           </section>
         )
       )}

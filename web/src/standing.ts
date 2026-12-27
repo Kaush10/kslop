@@ -96,7 +96,11 @@ export interface Standing {
   cloud: ListedSave | null
   /** Compact JSON already verified to hash to `cloud.etag`, when this device holds the same copy. */
   verifiedCloudText?: string | undefined
+  /** How the two compare, once that is known. */
+  copies: Copies | undefined
   lastPlayedAt: number | null
+  /** Signed-in play counts on both sides, so these do not add up. */
+  sessions: { cloud: number; device: number }
   progress: PlaySummary | null
   /** The light, and the words beside it. */
   light: 'on' | 'warn' | 'off'
@@ -122,12 +126,15 @@ export function standing(game: Game, account: Account): Standing {
   const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(cloud, record!.stats ?? local) : (device?.progress ?? null)
   const checked = device?.text === record?.checked?.text ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
-  const [light, sync] = freshness(account, device, cloud, checked?.copies)
+  const copies = checked?.copies
+  const [light, sync] = freshness(account, device, cloud, copies)
   return {
     device,
     cloud,
     verifiedCloudText: synced ? checked.cloudText : undefined,
+    copies,
     lastPlayedAt,
+    sessions: { cloud: record?.stats?.sessions ?? 0, device: local?.sessions ?? 0 },
     progress,
     light,
     status: cloud
@@ -187,6 +194,9 @@ function readLaunch(id: GameId): number {
 }
 
 const dateFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' })
+const exactFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
+export const exact = (time: number) => exactFormat.format(time)
+
 const unit = (n: number, name: string) => `${n} ${name}${n === 1 ? '' : 's'} ago`
 
 export function ago(time: number, now = Date.now()): string {
