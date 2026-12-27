@@ -1,10 +1,11 @@
 import type { User } from 'kslop/contract'
+import { isRecord } from 'kslop/progress'
 import { useState } from 'react'
 import { type Game, GAMES } from './catalog'
 import type { Side } from './export'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './Saves'
 import { ago, type Standings } from './standing'
-import { type Backup, bundled, check, type Fields, importBackups, isFields, MAX_FILE_BYTES, NOT_JSON, parse, tooLarge } from './sync'
+import { type Backup, bundled, check, type Fields, importBackups, MAX_FILE_BYTES, NOT_JSON, parse, tooLarge } from './sync'
 
 /** What Export all saves puts in a file. A save that cannot be imported has the reason in its place. */
 export interface Bundle {
@@ -23,7 +24,8 @@ export async function readBundle(file: File): Promise<Bundle | string> {
   const saves = bundled(json)
   if (!saves) return NOT_A_BUNDLE
   const { exportedAt } = json as Fields
-  const time = exportedAt === undefined ? null : Date.parse(String(exportedAt))
+  if (exportedAt !== undefined && typeof exportedAt !== 'string') return NOT_A_BUNDLE
+  const time = exportedAt === undefined ? null : Date.parse(exportedAt)
   if (Number.isNaN(time)) return NOT_A_BUNDLE
   const ids = Object.keys(saves)
   if (!ids.length) return 'There are no saves in this file.'
@@ -32,7 +34,7 @@ export async function readBundle(file: File): Promise<Bundle | string> {
   }
   const entries = GAMES.filter(({ id }) => id in saves).map((game) => {
     const entry = saves[game.id]
-    const { source, save } = isFields(entry) ? entry : {}
+    const { source, save } = isRecord(entry) ? entry : {}
     const read = check(game, source === 'cloud' || source === 'device' ? save : null)
     return { game, source: source as Side, read: read ?? `This is not a ${game.name} save.` }
   })

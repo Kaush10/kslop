@@ -10,7 +10,7 @@ import {
   type Session,
   type User,
 } from './contract'
-import { readJson, readNote, type SaveStorage, type SyncNote, write, writeLocalPlay, writeNote } from './storage'
+import { noteKey, readJson, readNote, type SaveStorage, type SyncNote, writeLocalPlay, writeNote, writeOrRemember } from './storage'
 import { type BadgeOptions, type ConflictDialog, mountAccountBadge, showConflict } from './ui'
 
 export { API_BASE }
@@ -119,16 +119,22 @@ const bytesOf = (text: string) => encoder.encode(text).length
 export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): KslopClient<Save> {
   const { gameId, schemaVersion, apiBase = API_BASE, describeSave, signInPath = '/auth/google/start' } = options
   const saveKey = options.localStorageKey ?? `kslop.save.${gameId}`
-  const storage: SaveStorage<Save> = options.storage ?? {
-    read: () => readJson(saveKey) as Save | null,
-    write: (save) => write(saveKey, JSON.stringify(save)),
-  }
   const send = options.fetch ?? ((input, init) => fetch(input, init))
+  const read = () => (options.storage ? options.storage.read() : (readJson(saveKey) as Save | null))
+
+  function persist(next: SyncNote, payload?: Save) {
+    if (payload === undefined) return writeNote(saveKey, next)
+    if (options.storage) {
+      options.storage.write(payload)
+      return writeNote(saveKey, next)
+    }
+    writeOrRemember([[saveKey, JSON.stringify(payload)], [noteKey(saveKey), JSON.stringify(next)]])
+  }
 
   let state: KslopState = { user: null, status: 'offline' }
-  let pending: { cloud: CloudSave | null; key: string; otherAccount: boolean } | null = null
+  let pending: { cloud: CloudSave | null; key: string; otherAccount: boolean; owner: string | null } | null = null
   /** The text last known to match the cloud, to skip uploads that would change nothing. */
-  let settled: string | null = null
+  let settled: { text: string; etag: string; version: number } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let lastTry = -PUSH_GAP
   /** Whether the game has saved since the last session was recorded. */
@@ -139,7 +145,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   /** True once the page is reloading to pick up a cloud save. */
   let handedOver = false
   let destroyed = false
-  let firstCatchUp: Promise<void> | undefined
+  let lastCatchUp: Promise<void> | undefined
   let dialog: ConflictDialog | undefined
   const listeners = new Set<(state: KslopState) => void>()
 
@@ -155,7 +161,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   }
 
   const blankNote = (): SyncNote => ({ userId: null, etag: null, sent: null, deferred: null, savedAt: null, schemaVersion })
-  const note = () => readNote(saveKey) ?? blankNote()
+  const note = () => readNote(saveKey, schemaVersion) ?? blankNote()
   // Another tab can replace the shared save while this game still has the previous player's progress in memory.
   let gameOwner = note().userId
   const otherAccount = () => {
@@ -168,15 +174,23 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     const { userId, etag } = note()
     return userId === state.user?.id ? etag : null
   }
-  const agree = (etag: string, text: string) => {
-    settled = text
-    gameOwner = state.user!.id
-    writeNote(saveKey, { ...note(), userId: gameOwner, etag, sent: null, deferred: null })
+  const isSettled = (text: string) => settled?.text === text && settled.etag === base() && settled.version === note().schemaVersion
+  function agree(etag: string, text: string, cloud?: CloudSave) {
+    const current = note()
+    const version = cloud?.schemaVersion ?? current.schemaVersion
+    const owner = state.user!.id
+    persist(
+      { userId: owner, etag, sent: null, deferred: null, savedAt: cloud?.updatedAt ?? current.savedAt, schemaVersion: version },
+      cloud?.payload as Save | undefined,
+    )
+    settled = { text, etag, version }
+    gameOwner = owner
+    set({ status: 'synced' })
   }
 
   /** This device's save as compact JSON, or null when there is none. */
   function localText(): string | null {
-    const save = storage.read()
+    const save = read()
     return save === null ? null : JSON.stringify(save)
   }
 
@@ -195,7 +209,9 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       const request = send(`${apiBase}${path}`, { credentials: 'include', ...init, headers, signal: controller.signal })
       const response = await Promise.race([request, timeout])
       if (response.status === 401) throw new SignedOut()
-      if (response.status === 304) return NOT_MODIFIED as T
+      if (response.status === 304 && headers.has('If-None-Match') && response.headers.get('ETag') === headers.get('If-None-Match')) {
+        return NOT_MODIFIED as T
+      }
       if (!response.ok && !(init.method === 'PUT' && response.status === 409)) throw new Error(`The API answered ${response.status}`)
       if (response.status === 204 || init.method === 'POST') return null as T
       return (await Promise.race([response.json(), timeout])) as T
@@ -207,9 +223,11 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   /** Runs sync work one piece at a time, and turns a lost connection or session into a status. */
   function enqueue(work: () => Promise<void>): Promise<void> {
     queue = queue.then(async () => {
+      if (destroyed) return
       try {
         await work()
       } catch (error) {
+        if (destroyed) return
         if (error instanceof SignedOut) set({ user: null, status: 'guest' })
         else set({ status: 'offline' })
       }
@@ -220,34 +238,30 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   async function upload(text: string, replacing: string | null): Promise<void> {
     const before = note()
     const body = `{"schemaVersion":${before.schemaVersion},"payload":${text}}`
-    if (bytesOf(body) > MAX_SAVE_BYTES) return set({ status: 'too-large' })
+    const bytes = bytesOf(body)
+    if (bytes > MAX_SAVE_BYTES) return set({ status: 'too-large' })
     lastTry = performance.now()
     set({ status: 'syncing' })
     // Noted before the answer, which may come after the page has closed.
     const userId = state.user!.id
+    let answered = false
     void etagOf(before.schemaVersion, text).then((sent) => {
+      if (destroyed || answered) return
       const current = note()
-      if (!current.userId || current.userId === userId) writeNote(saveKey, { ...current, userId, sent })
+      if (current.etag === before.etag && (!current.userId || current.userId === userId)) writeNote(saveKey, { ...current, userId, sent })
     })
     const result = await call<SaveInfo | ConflictBody>(`/api/saves/${gameId}`, {
       method: 'PUT',
       body,
-      keepalive: document.visibilityState === 'hidden' && body.length < KEEPALIVE_LIMIT,
+      keepalive: document.visibilityState === 'hidden' && bytes < KEEPALIVE_LIMIT,
       headers: { 'Content-Type': 'application/json', ...(replacing && { 'If-Match': `"${replacing}"` }) },
     })
-    const owner = note().userId
-    if (owner !== before.userId && owner !== userId) return refresh()
+    answered = true
+    if (destroyed) return
+    const current = note()
+    if (current.etag !== before.etag || (current.userId !== before.userId && current.userId !== userId)) return refresh()
     if ('error' in result) return reconcile(result.server)
     agree(result.etag, text)
-    set({ status: 'synced' })
-  }
-
-  /** Puts a cloud save on this device. */
-  function adopt(save: CloudSave): void {
-    storage.write(save.payload as Save)
-    writeNote(saveKey, { ...note(), savedAt: save.updatedAt, schemaVersion: save.schemaVersion })
-    agree(save.etag, JSON.stringify(save.payload))
-    set({ status: 'synced' })
   }
 
   /** Whichever side changed since they last agreed wins. When both did, the player decides. */
@@ -259,13 +273,13 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (otherAccount()) return ask(remote, true)
     if (!remote) return upload(text, null)
 
+    const before = base()
     const local = await etagOf(note().schemaVersion, text)
-    // The game may have saved, or destroyed this client, while that was worked out.
-    if (destroyed || otherAccount() || localText() !== text) return reconcile(remote)
-    if (local === remote.etag) {
-      agree(remote.etag, text)
-      return set({ status: 'synced' })
-    }
+    // The game or another tab may have saved while the digest was running.
+    if (destroyed) return
+    if (before !== base()) return refresh()
+    if (otherAccount() || localText() !== text) return reconcile(remote)
+    if (local === remote.etag) return agree(remote.etag, text)
     if (local === base()) return deliver(remote)
     if (remote.etag === base() || remote.etag === note().sent) return upload(text, remote.etag)
     if (options.combines) return combine(remote)
@@ -279,13 +293,13 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
 
   function ask(cloud: CloudSave | null, importing: boolean) {
     const key = importing ? `${state.user!.id}:${cloud?.etag ?? ''}` : cloud!.etag
-    pending = { cloud, key, otherAccount: importing }
+    pending = { cloud, key, otherAccount: importing, owner: note().userId }
     set({ status: 'conflict' })
     if (key !== note().deferred && client.conflict()) dialog ??= showConflict(client)
   }
 
   function deliver(save: CloudSave): void {
-    adopt(save)
+    agree(save.etag, JSON.stringify(save.payload), save)
     if (loading) return
     if (options.onCloudSave) return options.onCloudSave({ payload: save.payload as Save, schemaVersion: save.schemaVersion })
     // The game still holds the old save in memory, and must not write it back on its way out.
@@ -294,31 +308,34 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   }
 
   async function reconcileUnchanged(known: string): Promise<void> {
-    if (destroyed) return
     const text = localText()
     if (text === null || otherAccount()) return refresh()
-    if (text === settled) return set({ status: 'synced' })
+    if (isSettled(text)) return set({ status: 'synced' })
     const local = await etagOf(note().schemaVersion, text)
-    if (destroyed || otherAccount() || localText() !== text) return refresh()
-    if (local === known) {
-      agree(known, text)
-      return set({ status: 'synced' })
-    }
+    if (destroyed) return
+    if (otherAccount() || localText() !== text || known !== base()) return refresh()
+    if (local === known) return agree(known, text)
     return upload(text, known)
   }
 
   async function refresh() {
+    // A newer session check is already queued if the account changed during either read.
+    const started = lastCatchUp
     lastTry = performance.now()
     const session = await call<Session>('/auth/session')
+    if (destroyed || started !== lastCatchUp) return
     if (!session.authenticated) return set({ user: null, status: 'guest' })
     if (state.user?.id !== session.user.id) settled = null
-    else if (pending && pending.otherAccount === otherAccount()) return
+    else if (pending && pending.owner === note().userId && pending.otherAccount === otherAccount()) return
     set({ user: session.user, status: 'syncing' })
-    const known = !otherAccount() && localText() !== null ? base() : null
+    const before = base()
+    const known = !otherAccount() && localText() !== null && note().schemaVersion <= schemaVersion ? before : null
     const remote = await call<CloudSave | null | typeof NOT_MODIFIED>(
       `/api/saves/${gameId}`,
       known ? { headers: { 'If-None-Match': `"${known}"` } } : undefined,
     )
+    if (destroyed || started !== lastCatchUp) return
+    if (before !== base()) return refresh()
     if (remote === NOT_MODIFIED) return reconcileUnchanged(known!)
     await reconcile(remote)
   }
@@ -326,7 +343,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   function catchUp() {
     clearTimeout(timer)
     timer = undefined
-    return (firstCatchUp = enqueue(refresh))
+    return (lastCatchUp = enqueue(refresh))
   }
 
   function pushNow(): Promise<void> {
@@ -336,13 +353,13 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       const text = localText()
       if (!state.user || state.status === 'conflict' || state.status === 'newer' || text === null) return
       if (otherAccount()) return refresh()
-      if (text === settled) return set({ status: 'synced' })
+      if (isSettled(text)) return set({ status: 'synced' })
       await upload(text, base())
     })
   }
 
   async function recordPlay(): Promise<void> {
-    const save = storage.read()
+    const save = read()
     const summary = save === null ? null : (describeSave?.(save) ?? null)
     writeLocalPlay(gameId, summary)
     if (!state.user || otherAccount()) return
@@ -381,6 +398,18 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     bytes: bytesOf(text),
   })
 
+  function changed(payload?: Save) {
+    if (handedOver || destroyed) return
+    played = true
+    const current = note()
+    gameOwner ??= current.userId ?? state.user?.id ?? null
+    // An older build cannot use the newer build's tag to authorize a downgrade.
+    const previous = current.userId === gameOwner && current.schemaVersion <= schemaVersion ? current : blankNote()
+    persist({ ...previous, userId: gameOwner, savedAt: Date.now(), schemaVersion }, payload)
+    if (state.status === 'guest' || state.status === 'conflict') return
+    timer ??= setTimeout(() => void client.sync(), Math.max(0, lastTry + PUSH_GAP - performance.now()))
+  }
+
   const client: KslopClient<Save> = {
     get state() {
       return state
@@ -416,23 +445,11 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       loading = true
       await Promise.race([catchUp(), new Promise((resolve) => setTimeout(resolve, LOAD_WAIT))])
       loading = false
-      const payload = storage.read()
+      const payload = read()
       return payload === null ? null : { payload, schemaVersion: note().schemaVersion }
     },
-    save(payload) {
-      if (handedOver) return
-      storage.write(payload)
-      client.changed()
-    },
-    changed() {
-      played = true
-      const current = note()
-      gameOwner ??= current.userId ?? state.user?.id ?? null
-      const previous = current.userId === gameOwner ? current : blankNote()
-      writeNote(saveKey, { ...previous, userId: gameOwner, savedAt: Date.now(), schemaVersion })
-      if (state.status === 'guest' || state.status === 'conflict') return
-      timer ??= setTimeout(() => void client.sync(), Math.max(0, lastTry + PUSH_GAP - performance.now()))
-    },
+    save: (payload) => changed(payload),
+    changed: () => changed(),
     sync: () => (state.user && timer ? pushNow() : catchUp()),
     conflict() {
       const text = localText()
@@ -449,14 +466,22 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       const shown = pending
       return enqueue(async () => {
         if (!shown || pending !== shown) return
+        if (shown.owner !== note().userId) return refresh()
         const { cloud } = shown
         const text = localText()
         if (text === null) return
-        if (choice === 'cloud') {
-          if (cloud && !options.combines) deliver(cloud)
-          return
+        if (cloud && (choice === 'cloud' || options.combines)) {
+          const latest = await call<CloudSave | null | typeof NOT_MODIFIED>(`/api/saves/${gameId}`, {
+            headers: { 'If-None-Match': `"${cloud.etag}"` },
+          })
+          if (destroyed) return
+          if (latest !== NOT_MODIFIED || shown.owner !== note().userId || text !== localText()) {
+            set({ status: 'syncing' })
+            return refresh()
+          }
+          return options.combines ? combine(cloud) : deliver(cloud)
         }
-        if (cloud && options.combines) return combine(cloud)
+        if (choice === 'cloud') return
         await upload(text, cloud?.etag ?? null)
       })
     },
@@ -472,7 +497,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       dialog.focus()
     },
     mountAccountBadge(container, badge) {
-      firstCatchUp ??= catchUp()
+      lastCatchUp ??= catchUp()
       return mountAccountBadge(client, container, badge)
     },
     destroy() {

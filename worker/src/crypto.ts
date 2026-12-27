@@ -26,11 +26,12 @@ export async function sign(value: string, secret: string): Promise<string> {
 
 /** The value inside a signed token, or undefined when the signature does not match. */
 export async function unsign(token: string, secret: string): Promise<string | undefined> {
-  const [value, signature] = token.split('.')
+  const [, value, signature] = token.match(/^([\w-]+)\.([\w-]{43})$/) ?? []
   if (!value || !signature) return undefined
   let bytes: Uint8Array
   try {
     bytes = Uint8Array.fromBase64(signature, { alphabet: 'base64url' })
+    if (base64url(bytes) !== signature) return undefined
   } catch {
     return undefined
   }

@@ -42,7 +42,7 @@ async function route(request: Request, config: Config): Promise<Response> {
   const gameId = parseGameId(rawId)
   const writes: Record<string, () => Promise<Response>> = {
     'PUT saves': () => putSave(request, DB, userId, gameId),
-    'DELETE saves': () => deleteSave(DB, userId, gameId),
+    'DELETE saves': () => deleteSave(request, DB, userId, gameId),
     'POST stats': () => postStats(request, DB, userId, gameId),
   }
   const write = writes[`${request.method} ${kind}`]

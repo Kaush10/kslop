@@ -54,6 +54,7 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
     }
   }
   const apply = () => {
+    if (move !== moves) return
     update?.()
     route = parse(location)
     flushSync(() => listeners.forEach((notify) => notify()))
@@ -68,7 +69,11 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
 const depth = () => (history.state as { depth: number } | null)?.depth ?? 0
 
 export function navigate(path: string): void {
-  if (path !== location.pathname + location.hash) void show(new URL(path, location.href), () => history.pushState({ depth: depth() + 1 }, '', path))
+  if (path === location.pathname + location.hash) {
+    moves++
+    return
+  }
+  void show(new URL(path, location.href), () => history.pushState({ depth: depth() + 1 }, '', path))
 }
 
 export function back(): void {

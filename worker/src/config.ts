@@ -20,9 +20,13 @@ export function readConfig(env: Env): Config {
   const { ALLOWED_ORIGINS, DEV_ALLOW_MOCK_AUTH, ...rest } = env
   if (!env.SESSION_SECRET) throw new Error('SESSION_SECRET is not set')
   const api = new URL(env.API_ORIGIN)
+  const allowedOrigins = ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
+  if (!allowedOrigins.length || allowedOrigins.some((origin) => !/^https?:\/\//.test(origin) || new URL(origin).origin !== origin)) {
+    throw new Error('Invalid ALLOWED_ORIGINS')
+  }
   return {
     ...rest,
-    allowedOrigins: ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()),
+    allowedOrigins,
     secure: api.protocol === 'https:',
     mockAuth: DEV_ALLOW_MOCK_AUTH === '1' && ['localhost', '127.0.0.1'].includes(api.hostname),
   }

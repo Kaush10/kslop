@@ -21,7 +21,9 @@ function returnTo(url: URL, config: Config): string {
   const raw = url.searchParams.get('return_to')
   if (raw === null) return home(config)
   const target = URL.canParse(raw) ? new URL(raw) : null
-  if (!target || !config.allowedOrigins.includes(target.origin)) throw new HttpError(400, { error: 'bad_return_to' })
+  if (!target || !['https:', 'http:'].includes(target.protocol) || target.username || target.password || !config.allowedOrigins.includes(target.origin)) {
+    throw new HttpError(400, { error: 'bad_return_to' })
+  }
   return target.href
 }
 
@@ -62,7 +64,10 @@ export async function startGoogle(url: URL, config: Config, ip: string): Promise
 
 export async function finishGoogle(request: Request, url: URL, config: Config): Promise<Response> {
   const state = url.searchParams.get('state')
-  if (!state || readCookie(request, cookieName(config, 'kslop_state')) !== state) return failed(home(config), 'failed', config)
+  if (!state || readCookie(request, cookieName(config, 'kslop_state')) !== state) {
+    // A late callback from another tab must leave the current sign-in intact.
+    return redirect(`${home(config)}?signin=failed`)
+  }
 
   // Deleting on read makes each state work once.
   const pending = await config.DB.prepare('DELETE FROM oauth_states WHERE state = ? RETURNING code_verifier, redirect_to, expires_at')
@@ -124,8 +129,8 @@ async function exchange(code: string, verifier: string, config: Config): Promise
     claims.aud !== config.GOOGLE_CLIENT_ID ||
     typeof claims.exp !== 'number' ||
     claims.exp * 1000 <= Date.now() ||
-    typeof claims.sub !== 'string' ||
-    typeof claims.email !== 'string'
+    typeof claims.sub !== 'string' || !claims.sub ||
+    typeof claims.email !== 'string' || !claims.email
   ) {
     console.error('google_id_token_invalid')
     return undefined
@@ -149,28 +154,24 @@ function readClaims(token: string): Record<string, unknown> | undefined {
 
 async function signIn(profile: Profile, redirectTo: string, config: Config): Promise<Response> {
   const now = Date.now()
-  const user = await config.DB.prepare(
+  const user = config.DB.prepare(
     `INSERT INTO users (id, google_sub, email, display_name, avatar_url, created_at, updated_at)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
      ON CONFLICT (google_sub) DO UPDATE SET
-       email = excluded.email, display_name = excluded.display_name, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at
-     RETURNING id`,
-  )
-    .bind(crypto.randomUUID(), profile.sub, profile.email, profile.name, profile.picture, now)
-    .first<{ id: string }>()
+       email = excluded.email, display_name = excluded.display_name, avatar_url = excluded.avatar_url, updated_at = excluded.updated_at`,
+  ).bind(crypto.randomUUID(), profile.sub, profile.email, profile.name, profile.picture, now)
 
   const session = randomToken()
+  const signed = await sign(session, config.SESSION_SECRET)
   await config.DB.batch([
+    user,
     deleteExpired(config.DB, 'sessions', now),
-    config.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').bind(
-      session,
-      user!.id,
-      now + SESSION_SECONDS * 1000,
-      now,
-    ),
+    config.DB.prepare(
+      'INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, (SELECT id FROM users WHERE google_sub = ?), ?, ?)',
+    ).bind(session, profile.sub, now + SESSION_SECONDS * 1000, now),
   ])
   return redirect(redirectTo, [
-    cookie(config, 'kslop_session', await sign(session, config.SESSION_SECRET), SESSION_SECONDS),
+    cookie(config, 'kslop_session', signed, SESSION_SECONDS),
     cookie(config, 'kslop_state', '', 0),
   ])
 }
@@ -190,19 +191,24 @@ export async function getSession(request: Request, url: URL, config: Config): Pr
   const id = await sessionId(request, config)
   if (!id) return json({ authenticated: false } satisfies Session)
   const now = Date.now()
+  const expected = request.headers.get('X-Kslop-User')
   const userQuery = config.DB.prepare(
     `SELECT users.id, display_name AS name, email, avatar_url AS avatarUrl
      FROM sessions JOIN users ON users.id = sessions.user_id
      WHERE sessions.id = ? AND sessions.expires_at > ?`,
   ).bind(id, now)
 
+  const checkUser = (user: User | null | undefined) => {
+    if (user && expected !== null && expected !== user.id) throw new HttpError(401, { error: 'signed_out' })
+    return user
+  }
   if (url.searchParams.get('include') !== 'saves') {
-    const user = await userQuery.first<User>()
+    const user = checkUser(await userQuery.first<User>())
     return json((user ? { authenticated: true, user } : { authenticated: false }) satisfies Session)
   }
 
   const [users, saves, stats] = await config.DB.batch([userQuery, ...sessionSavesQueries(config.DB, id, now)])
-  const user = users!.results[0] as User | undefined
+  const user = checkUser(users!.results[0] as User | undefined)
   if (!user) return json({ authenticated: false } satisfies SessionWithSaves)
   return json({ authenticated: true, user, games: formatGames(saves!.results, stats!.results) } satisfies SessionWithSaves)
 }
