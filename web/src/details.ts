@@ -1,0 +1,101 @@
+import type { GameId } from 'kslop/contract'
+
+export const DEVICES = ['Keyboard', 'Gamepad', 'Touch'] as const
+export type Device = (typeof DEVICES)[number]
+
+/** One action, and how each device does it. Keys that work together are separate caps. */
+export interface Control {
+  does: string
+  Keyboard?: string[]
+  Gamepad?: string[]
+  Touch?: string
+}
+
+/** What only a game's own page shows, so that the Library does not wait for it. */
+export interface Details {
+  about: string
+  /** Captions, in order. The pictures are `<id>-1` to `<id>-4`. */
+  shots: string[]
+  /** Height of a screenshot 1600 wide. */
+  shotHeight: number
+  controls: Control[]
+}
+
+export const DETAILS: Record<GameId, Details> = {
+  'nightline-90': {
+    about:
+      'The road runs 40 km from Schaumburg past O’Hare, through the Loop, down Lake Shore Drive and back. Chain near misses, spend what they pay on twelve cars, and take on two timed challenges in each of the eight districts.',
+    shots: [
+      'Lake Shore Drive, with the towers of the Loop ahead',
+      'The cables of the Calumet Skyway at night',
+      'The cockpit view in heavy rain on the Jane Addams Tollway',
+      'Entering the Loop between lit towers',
+    ],
+    shotHeight: 1000,
+    controls: [
+      { does: 'Steer', Keyboard: ['A', 'D'], Gamepad: ['Left stick'], Touch: 'Slide your left thumb' },
+      { does: 'Gas and brake', Keyboard: ['W', 'S'], Gamepad: ['RT', 'LT'], Touch: 'Hold Gas or Brake' },
+      { does: 'Boost', Keyboard: ['Shift'], Gamepad: ['A'], Touch: 'Slide up from Gas' },
+      { does: 'Steady the car', Keyboard: ['Space'], Gamepad: ['B'] },
+      { does: 'Flash slower cars', Keyboard: ['H'], Gamepad: ['X'], Touch: 'Lights' },
+      { does: 'Change camera', Keyboard: ['C'], Gamepad: ['Y'], Touch: 'The view’s name' },
+      { does: 'Photo mode', Keyboard: ['P'], Touch: 'Photo' },
+      { does: 'Next track', Keyboard: ['N'], Gamepad: ['RB'], Touch: 'Skip' },
+      { does: 'Pause', Keyboard: ['Esc'], Gamepad: ['Menu'], Touch: 'Pause' },
+    ],
+  },
+  cyberworlds: {
+    about:
+      'Cyberworlds is being rebuilt in Unreal Engine 5, and stays locked until it is ready. These pictures are from the browser version. A save from that version can still be exported here.',
+    shots: [
+      'The Alabaster Zenith, hanging over a sea of cloud',
+      'The Helios Forge, a dark sphere ringed with light',
+      'The Crystalline Conduit, a mountain floating on still water',
+      'The Quiet Continuum, lamps along the shore at dusk',
+    ],
+    shotHeight: 1000,
+    controls: [],
+  },
+  fuhdev: {
+    about:
+      'Yell on the beat, chain echoes off the back window and ride ten bus lines across Champaign-Urbana. Train the crew, beat a boss on every line, then settle it outside the Green Street McDonald’s.',
+    shots: [
+      'Yelling down the aisle of the 22 Illini',
+      'The bus from the side at sunset, with an echo reaching the back row',
+      'The echo ring closing on Dev and his friends',
+      'A hit lands in the fight outside McDonald’s',
+    ],
+    shotHeight: 1000,
+    controls: [
+      { does: 'Yell', Keyboard: ['Space'], Touch: 'Tap the bus' },
+      { does: 'Mega yell', Keyboard: ['Hold Space'], Touch: 'Hold, let go on green' },
+      { does: 'Change camera', Keyboard: ['1 to 5'], Touch: 'Camera name' },
+      { does: 'Shop, crew and map', Keyboard: ['M'], Touch: 'Menu' },
+      { does: 'Save a postcard', Keyboard: ['P'], Touch: 'Camera icon' },
+      { does: 'Fight: move, jump, guard', Keyboard: ['A', 'D', 'W', 'S'], Gamepad: ['Stick', 'A', 'LB'], Touch: 'Thumb pad' },
+      { does: 'Fight: jab and heavy', Keyboard: ['J', 'K'], Gamepad: ['X', 'Y'], Touch: 'Jab, Heavy' },
+      { does: 'Fight: yell and tag', Keyboard: ['L', 'U'], Gamepad: ['B', 'RB'], Touch: 'Yell, Tag' },
+      { does: 'Fight: super', Keyboard: ['Space'], Gamepad: ['RT'], Touch: 'Super' },
+    ],
+  },
+  'wirt-dash': {
+    about:
+      'Leap off gold roof edges to build Rush, grind the rails and dive into spinning records to launch across the gaps. Each of the ten tracks has a time to beat, records to collect and a ghost to race.',
+    shots: [
+      'Running the rooftops of After Hours at sunset',
+      'Chasing the Gold time past the Ferris wheel in Freefall',
+      'Dashing over the Gold ghost in Freefall',
+      'Choosing a track',
+    ],
+    shotHeight: 900,
+    controls: [
+      { does: 'Run', Keyboard: ['←', '→'], Gamepad: ['Left stick'], Touch: 'Left thumb' },
+      { does: 'Jump', Keyboard: ['Space'], Gamepad: ['A'], Touch: 'Jump' },
+      { does: 'Dash', Keyboard: ['Shift'], Gamepad: ['X'], Touch: 'Dash' },
+      { does: 'Restart', Keyboard: ['R'], Touch: 'In the pause menu' },
+      { does: 'Mute', Keyboard: ['M'], Touch: 'Sound button' },
+      { does: 'Full screen', Keyboard: ['F'], Touch: 'Full screen button' },
+      { does: 'Pause', Keyboard: ['Esc'], Touch: 'Pause' },
+    ],
+  },
+}

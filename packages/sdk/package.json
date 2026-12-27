@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/kslop.ts",
     "./contract": "./src/contract.ts",
+    "./progress": "./src/progress.ts",
     "./storage": "./src/storage.ts",
     "./fake-api": "./src/fake-api.ts"
   },

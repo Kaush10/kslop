@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { DEVICES, type Device, type Game, art } from './catalog'
+import { type Game, art } from './catalog'
+import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
 import { exportSave } from './export'
 import { ago, type Standing } from './standing'
@@ -7,6 +8,7 @@ import { Hero, Icon, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {
   const { lastPlayedAt, progress, cloud, device } = standing
+  const { about, shots, shotHeight, controls } = DETAILS[game.id]
   return (
     <main className="game" style={theme(game)}>
       <header className="banner">
@@ -53,19 +55,19 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
       </section>
 
       <div className="details">
-        <Showcase game={game} />
+        <Showcase game={game} shots={shots} shotHeight={shotHeight} />
         <section className="about">
           <p className="lead">{game.line}</p>
-          <p>{game.about}</p>
+          <p>{about}</p>
         </section>
-        {game.controls.length > 0 && <Controls game={game} />}
+        {controls.length > 0 && <Controls controls={controls} />}
       </div>
     </main>
   )
 }
 
 /** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. */
-function Showcase({ game }: { game: Game }) {
+function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; shotHeight: number }) {
   const reel = useRef<HTMLUListElement>(null)
   const [at, setAt] = useState(0)
 
@@ -79,12 +81,12 @@ function Showcase({ game }: { game: Game }) {
           if (currentTarget.clientWidth) setAt(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))
         }}
       >
-        {game.shots.map((caption, index) => (
+        {shots.map((caption, index) => (
           <li key={caption}>
             <img
               src={art(game.id, String(index + 1))}
               width={1600}
-              height={game.shotHeight}
+              height={shotHeight}
               alt={caption}
               loading="lazy"
               decoding="async"
@@ -93,9 +95,9 @@ function Showcase({ game }: { game: Game }) {
           </li>
         ))}
       </ul>
-      <p className="caption">{game.shots[at]}</p>
+      <p className="caption">{shots[at]}</p>
       <div className="thumbs" data-group>
-        {game.shots.map((caption, index) => {
+        {shots.map((caption, index) => {
           const show = () => reel.current!.scrollTo({ left: index * reel.current!.clientWidth })
           return (
             <button
@@ -110,7 +112,7 @@ function Showcase({ game }: { game: Game }) {
               <img
                 src={art(game.id, String(index + 1))}
                 width={1600}
-                height={game.shotHeight}
+                height={shotHeight}
                 alt=""
                 loading="lazy"
                 decoding="async"
@@ -125,7 +127,7 @@ function Showcase({ game }: { game: Game }) {
 }
 
 /** Wide screens show every device side by side. Narrow ones show the chosen device alone. */
-function Controls({ game }: { game: Game }) {
+function Controls({ controls }: { controls: Control[] }) {
   const [device, setDevice] = useState<Device>(() => (matchMedia('(pointer: coarse)').matches ? 'Touch' : 'Keyboard'))
   const cell = (keys: string[] | string | undefined) => {
     if (keys === undefined) return <span className="none">None</span>
@@ -154,7 +156,7 @@ function Controls({ game }: { game: Game }) {
           </tr>
         </thead>
         <tbody>
-          {game.controls.map((control) => (
+          {controls.map((control) => (
             <tr key={control.does}>
               <th scope="row">{control.does}</th>
               {DEVICES.map((name) => (

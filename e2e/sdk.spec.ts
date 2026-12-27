@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { KslopClient } from 'kslop'
+import type { GameRecord, KslopClient } from 'kslop'
 import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, newName, putSave, signIn, silence, SITE, STORE, test } from './player'
 
 /** `game.html`, loading the SDK file a game would ship, from the same origin as the storefront. */
@@ -106,7 +106,9 @@ test('leaving mid-game sends the last save and the session, and coming back find
   await earn(page, 2)
   await page.goto(STORE)
   await expect.poll(() => cloudCoins(page)).toEqual({ coins: 3 })
-  await expect(page.getByRole('list', { name: 'Library' }).getByRole('listitem').filter({ hasText: 'Wirt Dash' })).toContainText('3 coins')
+  // The Library reads progress out of the save, and this one is not a real Wirt Dash save. The session itself went up all the same.
+  const session = async () => ((await (await page.request.get(`${API}/api/saves`)).json()) as { games: GameRecord[] }).games[0]!.stats
+  await expect.poll(session).toMatchObject({ sessions: 1, summary: { label: '3 coins' } })
 
   await page.goto(GAME)
   await expect(score(page)).toHaveText('3 coins')

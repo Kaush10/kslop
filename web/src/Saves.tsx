@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
-import { type Account, deleteAccount, deleteSave, fetchSave, refresh, signInResult, signInUrl, signOut } from './account'
+import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
@@ -492,8 +492,6 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         async run() {
           if (side === 'cloud') return deleteSave(game.id, user!.id)
           for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
-          // From here on the Library goes by the cloud save. Reading it is how the storefront learns how far it got.
-          if (cloud) await fetchSave(game.id, cloud.etag).catch(() => {})
           await refresh()
         },
       },

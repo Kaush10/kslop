@@ -1,6 +1,7 @@
 import { flushSync } from 'react-dom'
 import { useSyncExternalStore } from 'react'
 import { type Game, GAMES } from './catalog'
+import { load } from './load'
 
 export type Route =
   | { view: 'home' }
@@ -21,7 +22,7 @@ export const paths = {
 }
 
 /** Addresses come from links and typing. Anything unknown is the storefront. */
-function parse({ pathname, hash }: Location): Route {
+export function parse({ pathname, hash }: Pick<URL, 'pathname' | 'hash'>): Route {
   const [first, second] = pathname.slice(BASE.length).split('/')
   const find = (wanted: string | undefined) => GAMES.find(({ id }) => id === wanted)
   if (first === 'saves') return { view: 'saves', game: find(hash.slice(1)) }
@@ -33,7 +34,25 @@ function parse({ pathname, hash }: Location): Route {
 let route = parse(location)
 const listeners = new Set<() => void>()
 
-function show(update?: () => void) {
+/** Counts moves, so that a page which took a while to load does not replace one chosen since. */
+let moves = 0
+
+async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Promise<void> {
+  const move = ++moves
+  const loading = load(parse(to).view)
+  if (loading) {
+    // The screen here stays until the next is ready to take its place.
+    const loaded = await loading.then(
+      () => true,
+      () => false,
+    )
+    if (move !== moves) return
+    if (!loaded) {
+      // A release replaces the files an open tab knows of. The page itself, loaded again, names the new ones.
+      update?.()
+      return location.reload()
+    }
+  }
   const apply = () => {
     update?.()
     route = parse(location)
@@ -49,7 +68,7 @@ function show(update?: () => void) {
 const depth = () => (history.state as { depth: number } | null)?.depth ?? 0
 
 export function navigate(path: string): void {
-  if (path !== location.pathname + location.hash) show(() => history.pushState({ depth: depth() + 1 }, '', path))
+  if (path !== location.pathname + location.hash) void show(new URL(path, location.href), () => history.pushState({ depth: depth() + 1 }, '', path))
 }
 
 export function back(): void {
@@ -57,7 +76,7 @@ export function back(): void {
   else navigate(paths.home)
 }
 
-addEventListener('popstate', () => show())
+addEventListener('popstate', () => void show(location))
 
 export const useRoute = () =>
   useSyncExternalStore(

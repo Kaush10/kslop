@@ -15,16 +15,21 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const files = readdirSync(assetsDir)
   const entryJs = files.find((name) => /^index-.*\.js$/.test(name))
   const previewJs = files.find((name) => /^Preview-.*\.js$/.test(name))
+  const savesJs = files.find((name) => /^Saves-.*\.js$/.test(name))
+  const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
   const entryCss = files.find((name) => /^index-.*\.css$/.test(name))
 
   expect(entryJs).toBeTruthy()
   expect(previewJs).toBeTruthy()
+  expect(savesJs).toBeTruthy()
+  expect(gameJs).toBeTruthy()
   expect(entryCss).toBeTruthy()
 
   const entryJsBuf = readFileSync(join(assetsDir, entryJs!))
   const entryCssBuf = readFileSync(join(assetsDir, entryCss!))
-  expect(entryJsBuf.length).toBeLessThanOrEqual(258 * 1024)
-  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(84 * 1024)
+  expect(entryJsBuf.length).toBeLessThanOrEqual(242 * 1024)
+  expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(76 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, savesJs!)), { level: 9 }).length).toBeLessThanOrEqual(8 * 1024)
   expect(gzipSync(entryCssBuf, { level: 9 }).length).toBeLessThanOrEqual(6 * 1024)
 
   for (const id of ['nightline-90', 'cyberworlds', 'fuhdev', 'wirt-dash']) {
@@ -32,7 +37,11 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
     expect(html).toContain(`rel="preload" as="image"`)
     expect(html).toContain(`${id}-hero-1200.webp 1200w`)
     expect(html).toContain(`fetchpriority="high"`)
+    expect(html).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${gameJs}"`)
   }
+  const page = (path: string) => readFileSync(join(process.cwd(), 'web/dist-e2e', path, 'index.html'), 'utf8')
+  expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
+  expect(page('')).not.toContain('modulepreload')
 })
 
 test('storefront routes avoid hero over-fetching, redundant API round-trips, and layout shifts', async ({ page, browserName, viewport }) => {
