@@ -33,8 +33,19 @@ export async function readJson(request: Request, limit: number): Promise<Record<
       chunks.push(chunk)
     }
   }
+  let bytes: Uint8Array
+  if (chunks.length === 0) bytes = new Uint8Array(0)
+  else if (chunks.length === 1) bytes = chunks[0]!
+  else {
+    bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+  }
   try {
-    const value = parseJson(await new Blob(chunks).arrayBuffer())
+    const value = parseJson(bytes)
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as Record<string, unknown>
   } catch {
     // Falls through to the same answer as any other body that is not an object.

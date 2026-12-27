@@ -3,7 +3,7 @@ import type { GameId, Json, PlayStats, PlaySummary } from './contract'
 /** localStorage, or memory when the browser refuses it, as private windows and full disks do. */
 const memory = new Map<string, string | null>()
 
-function read(key: string): string | null {
+export function readRaw(key: string): string | null {
   const held = memory.get(key)
   if (held !== undefined) return held
   try {
@@ -42,7 +42,7 @@ export function writeDevice(values: [string, string | null][]): void {
 
 export function readJson(key: string): Json {
   try {
-    return JSON.parse(read(key) ?? 'null') as Json
+    return JSON.parse(readRaw(key) ?? 'null') as Json
   } catch {
     return null
   }
@@ -92,7 +92,7 @@ export const noteKey = (saveKey: string) => `kslop.sync.${saveKey}`
 const playKey = (gameId: GameId) => `kslop.play.${gameId}`
 
 export function readNote(saveKey: string, version = 1): SyncNote | null {
-  const raw = read(noteKey(saveKey))
+  const raw = readRaw(noteKey(saveKey))
   if (raw === null) return null
   let note: Partial<SyncNote> = {}
   try {

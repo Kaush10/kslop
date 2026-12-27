@@ -1,7 +1,7 @@
 import { type GameId, type GameRecord, keyStorage, type ListedSave, type PlayStats, type PlaySummary, readLocalPlay } from 'kslop'
 import { etagOf } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
-import { readNote } from 'kslop/storage'
+import { noteKey, readNote, readRaw } from 'kslop/storage'
 import type { Account } from './account'
 import { type Game, GAMES, WIRT_RECORDS } from './catalog'
 
@@ -15,22 +15,27 @@ export interface DeviceSave {
 }
 
 const encoder = new TextEncoder()
-export const bytesOf = (text: string) => encoder.encode(text).length
+const NON_ASCII = /[^\x00-\x7f]/
+export const bytesOf = (text: string) => (NON_ASCII.test(text) ? encoder.encode(text).length : text.length)
 
 /** The key the SDK files its notes about a game's save under. */
 export const noteName = (game: Game) => [game.saveKey].flat()[0]!
 
+const deviceCache = new Map<GameId, { raw: string | null; noteRaw: string | null; device: DeviceSave | null }>()
+const cloudCache = new Map<GameId, { text: string; cloud: string | null }>()
+
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
-    const save: unknown = typeof game.saveKey === 'string' ? JSON.parse(localStorage.getItem(game.saveKey) ?? 'null') : keyStorage(game.saveKey).read()
-    if (!isRecord(save)) return null
-    const text = JSON.stringify(save)
-    return {
-      text,
-      bytes: bytesOf(text),
-      progress: game.progress(save),
-      owner: readNote(noteName(game))?.userId ?? null,
-    }
+    const key = game.saveKey
+    const raw = typeof key === 'string' ? localStorage.getItem(key) : JSON.stringify(key.map(readRaw))
+    const noteRaw = readRaw(noteKey(noteName(game)))
+    const cached = deviceCache.get(game.id)
+    if (cached && cached.raw === raw && cached.noteRaw === noteRaw) return cached.device
+    const save: unknown = typeof key === 'string' ? JSON.parse(raw ?? 'null') : keyStorage(key).read()
+    const text = isRecord(save) ? JSON.stringify(save) : null
+    const device = text ? { text, bytes: bytesOf(text), progress: game.progress(save as Record<string, unknown>), owner: readNote(noteName(game))?.userId ?? null } : null
+    deviceCache.set(game.id, { raw, noteRaw, device })
+    return device
   } catch {
     return null
   }
@@ -58,9 +63,15 @@ export function withoutGhost(save: Record<string, unknown>) {
 /** What the game itself would upload from this device, as the same text, or null when there is no progress to send. */
 export function cloudText(game: Game, { text }: DeviceSave): string | null {
   if (!game.isSetting) return text
+  const cached = cloudCache.get(game.id)
+  if (cached?.text === text) return cached.cloud
   const save = JSON.parse(text) as Record<string, unknown>
-  if (game.id === 'wirt-dash') return wirtRecords(save)
-  return withoutGhost(Object.fromEntries(Object.entries(save).filter(([field]) => !game.isSetting!(field))))
+  const cloud =
+    game.id === 'wirt-dash'
+      ? wirtRecords(save)
+      : withoutGhost(Object.fromEntries(Object.entries(save).filter(([field]) => !game.isSetting!(field))))
+  cloudCache.set(game.id, { text, cloud })
+  return cloud
 }
 
 export async function verifySave(record: GameRecord) {

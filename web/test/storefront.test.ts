@@ -3,7 +3,8 @@ import { etagOf } from 'kslop/contract'
 import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
 import { distance } from '../src/focus'
-import { ago, cloudText, size, standing, verifySave } from '../src/standing'
+import { noteKey } from 'kslop/storage'
+import { ago, cloudText, readDeviceSave, size, standing, verifySave } from '../src/standing'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -109,5 +110,41 @@ describe('what each game shares with the cloud', () => {
 
   it('sends every Fuh You Dev Tycoon ride as it is', () => {
     expect(uploads('fuhdev', { 'fuhdev.ride.v1': { route: 1 }, 'fuhdev.slot': 0 })).toBe('{"fuhdev.ride.v1":{"route":1},"fuhdev.slot":0}')
+  })
+
+  it('invalidates cached device reads when save content, ownership note, or multi-key slots change', () => {
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    })
+    try {
+      const nl = GAMES.find((game) => game.id === 'nightline-90')!
+      store.set('nightline90', JSON.stringify({ version: 2, quality: 1, career: { stars: { 'hub-0': 2 } } }))
+      const first = readDeviceSave(nl)!
+      expect(first.progress).toEqual({ label: '2 of 48 stars', progress: 2 / 48 })
+      expect(first.owner).toBeNull()
+      expect(readDeviceSave(nl)).toBe(first)
+
+      store.set(noteKey('nightline90'), JSON.stringify({ userId: 'alice', schemaVersion: 2 }))
+      const owned = readDeviceSave(nl)!
+      expect(owned.owner).toBe('alice')
+      expect(cloudText(nl, owned)).toBe('{"version":2,"career":{"stars":{"hub-0":2}}}')
+
+      store.set('nightline90', JSON.stringify({ version: 2, quality: 1, career: { stars: { 'hub-0': 4 } } }))
+      const updated = readDeviceSave(nl)!
+      expect(updated.progress).toEqual({ label: '4 of 48 stars', progress: 4 / 48 })
+      expect(cloudText(nl, updated)).toBe('{"version":2,"career":{"stars":{"hub-0":4}}}')
+
+      const fuh = GAMES.find((game) => game.id === 'fuhdev')!
+      store.set('fuhdev.ride.v1', JSON.stringify({ route: 2 }))
+      expect(readDeviceSave(fuh)?.progress).toEqual({ label: 'Line 3 of 10', progress: 0.2 })
+      store.set('fuhdev.ride.v1.2', JSON.stringify({ route: 6 }))
+      store.set('fuhdev.slot', '1')
+      expect(readDeviceSave(fuh)?.progress).toEqual({ label: 'Line 7 of 10', progress: 0.6 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

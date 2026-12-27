@@ -9,6 +9,7 @@
     "test": "npm test --workspaces --if-present",
     "build": "npm run build -w kslop && npm run build -w web",
     "preview": "npm run build && npm run preview -w web",
+    "bench": "node scripts/bench.mjs",
     "e2e": "npm run build -w kslop && playwright test"
   },
   "devDependencies": {

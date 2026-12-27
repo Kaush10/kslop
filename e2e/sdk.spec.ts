@@ -501,3 +501,38 @@ test('the badge reports a failed sign-out and lets the player retry', async ({ p
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
+
+test('stale If-Match and If-None-Match recover cleanly when the cloud moves again during a conflict', async ({ page }) => {
+  const seen: { method: string; status: number }[] = []
+  page.on('response', (response) => {
+    if (response.url().endsWith('/api/saves/wirt-dash')) {
+      seen.push({ method: response.request().method(), status: response.status() })
+    }
+  })
+
+  await moveApart(page)
+  await expect(chooser(page)).toContainText('10 coins')
+  await expect(chooser(page)).toContainText('3 coins')
+
+  // Cloud moves again before "Keep cloud save": conditional GET returns 200 and refreshes the dialog instead of applying stale 10.
+  await putSave(page, 'wirt-dash', { coins: 15 }, (await getSave(page, 'wirt-dash'))!.etag)
+  const beforeKeep = seen.length
+  await chooser(page).getByRole('button', { name: 'Keep cloud save' }).click()
+  await expect(chooser(page)).toContainText('15 coins')
+  expect(await deviceCoins(page)).toBe(3)
+  expect(seen.slice(beforeKeep).some((r) => r.method === 'GET' && r.status === 200)).toBe(true)
+
+  // Cloud moves again before "Upload local save": stale If-Match gets 409 and refreshes the dialog without clobbering 20.
+  await putSave(page, 'wirt-dash', { coins: 20 }, (await getSave(page, 'wirt-dash'))!.etag)
+  const beforeUpload = seen.length
+  await chooser(page).getByRole('button', { name: 'Upload local save' }).click()
+  await expect(chooser(page)).toContainText('20 coins')
+  expect(await cloudCoins(page)).toEqual({ coins: 20 })
+  expect(seen.slice(beforeUpload).some((r) => r.method === 'PUT' && r.status === 409)).toBe(true)
+
+  // Now the shown ETag matches the cloud, so uploading succeeds with 200.
+  await chooser(page).getByRole('button', { name: 'Upload local save' }).click()
+  await expect(chooser(page)).toBeHidden()
+  await expect.poll(() => status(page)).toBe('synced')
+  expect(await cloudCoins(page)).toEqual({ coins: 3 })
+})
