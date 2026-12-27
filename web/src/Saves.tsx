@@ -1,11 +1,13 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
 import { lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
+import { Activity } from './Activity'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
-import { usingKeyboard } from './focus'
+import { focusOn, usingKeyboard } from './focus'
 import { ago, cloudText, noteName, size, type Standings } from './standing'
 import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
 import { Icon, Light, theme } from './ui'
@@ -14,11 +16,19 @@ const Preview = lazy(() => import('./Preview').then((module) => ({ default: modu
 
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
   const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
+  const list = useRef<HTMLUListElement>(null)
+
+  useEffect(() => {
+    // Signing out and deleting the account take away the key that was pressed.
+    if (usingKeyboard && document.activeElement === document.body) focusOn(list.current!.querySelector<HTMLElement>('[data-first]'))
+  }, [account.user?.id])
+
   return (
     <main className="saves">
       <Header key={`imports-${account.user?.id}`} user={account.user} standings={standings} />
       <AccountPanel key={account.user?.id} account={account} />
-      <ul className="slots" data-group>
+      <Activity standings={standings} onSaves />
+      <ul className="slots" data-group data-panes ref={list}>
         {GAMES.map((game) => (
           <li key={game.id} style={theme(game)}>
             <button
@@ -28,6 +38,8 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               data-entry={game === open || undefined}
               data-first={game === open || undefined}
               onClick={() => setOpen(game)}
+              // Right goes into the copies beside it, so they have to be this game's by then.
+              onKeyDown={({ key }) => key === 'ArrowRight' && flushSync(() => setOpen(game))}
             >
               <img src={art(game.id, 'card')} width={720} height={405} alt="" decoding="async" />
               <strong>{game.name}</strong>
@@ -312,7 +324,8 @@ function useActions(rest: () => HTMLElement) {
   const working = useRef<Promise<void>>(undefined)
 
   useEffect(() => {
-    if (notice && !question && usingKeyboard && document.activeElement === document.body) rest().focus()
+    // A delete that worked leaves no notice, but may have disabled its own key.
+    if ((notice || asked.current) && !question && usingKeyboard && document.activeElement === document.body) focusOn(rest())
   }, [notice, question])
 
   /** Asks first when something would be lost. */
@@ -384,6 +397,9 @@ export const ImportKeys = ({ onCancel, onImport, disabled, children }: { onCance
     </button>
   </div>
 )
+
+/** Where Tab and the arrow keys come in to a set of tabs. */
+const stop = (selected: boolean) => ({ tabIndex: selected ? 0 : -1, 'data-entry': selected || undefined })
 
 function Inspector({ game, account, standings }: { game: Game; account: Account; standings: Standings }) {
   const standing = standings[game.id]
@@ -531,13 +547,13 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   return (
     <div className="inspector" data-group>
       <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
-        <button type="button" role="tab" aria-selected={side === 'cloud'} onClick={() => setPicked('cloud')}>
+        <button type="button" role="tab" aria-selected={side === 'cloud'} {...stop(side === 'cloud')} onClick={() => setPicked('cloud')}>
           <span>Cloud</span>
           <strong>{cloud ? `Saved ${ago(cloud.updatedAt)}` : 'No save'}</strong>
           <Meter bytes={cloud?.bytes ?? 0} />
           <small>{cloud ? `${size(cloud.bytes)} of ${size(MAX_SAVE_BYTES)}, version ${cloud.schemaVersion}` : 'Empty'}</small>
         </button>
-        <button type="button" role="tab" aria-selected={side === 'device'} onClick={() => setPicked('device')}>
+        <button type="button" role="tab" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
           <span>This device</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
           <Meter bytes={device?.bytes ?? 0} />
@@ -550,8 +566,8 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         role="tabpanel"
         aria-label="Save contents"
         tabIndex={0}
-        // In here the arrow keys scroll.
-        onKeyDown={(event) => event.key.startsWith('Arrow') && event.stopPropagation()}
+        // In here these keys scroll.
+        onKeyDown={(event) => /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()}
       >
         {save ? text : empty}
       </pre>

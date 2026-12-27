@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Account, refresh, useAccount } from './account'
+import { lastPlayed } from './Activity'
 import { GAMES } from './catalog'
-import { listenForKeys, usingKeyboard } from './focus'
+import { focusOn, listenForKeys, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves } from './load'
 import { back, paths, useRoute } from './router'
@@ -14,9 +15,7 @@ export function App() {
   const account = useAccount()
   const standings = useMemo(() => allStandings(account), [account])
   // The storefront opens on the game played last.
-  const [spotlight, setSpotlight] = useState(() =>
-    GAMES.reduce((latest, game) => ((standings[game.id].lastPlayedAt ?? 0) > (standings[latest.id].lastPlayedAt ?? 0) ? game : latest)),
-  )
+  const [spotlight, setSpotlight] = useState(() => lastPlayed(standings, true) ?? GAMES[0]!)
 
   useEffect(() => {
     void refresh()
@@ -45,6 +44,14 @@ export function App() {
 
   useEffect(() => listenForKeys(() => route.view !== 'home' && back()), [route])
 
+  useEffect(() => {
+    // Nothing runs until a controller is there, and it stops when the last one goes.
+    const onGamepad = () => void import('./gamepad').then(({ start }) => start()).catch(() => {})
+    addEventListener('gamepadconnected', onGamepad)
+    if (navigator.getGamepads().some(Boolean)) onGamepad()
+    return () => removeEventListener('gamepadconnected', onGamepad)
+  }, [])
+
   const arrived = useRef(false)
   useEffect(() => {
     document.title =
@@ -52,7 +59,7 @@ export function App() {
         ? `${route.game.name} on kslop`
         : { home: 'kslop', saves: 'Saves on kslop', support: 'Support kslop' }[route.view]
     if (route.view === 'game') setSpotlight(route.game)
-    if (arrived.current && usingKeyboard) document.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true })
+    if (arrived.current && usingKeyboard) focusOn(document.querySelector<HTMLElement>('[data-first]'), { preventScroll: true })
     arrived.current = true
   }, [route])
 

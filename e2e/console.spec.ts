@@ -1,0 +1,316 @@
+import type { Page } from '@playwright/test'
+import type { GameId, Json } from 'kslop/contract'
+import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, STORE, test } from './player'
+
+const strip = (page: Page) => page.getByRole('region', { name: 'Recent activity' })
+const line = (page: Page, game: string) => strip(page).getByRole('listitem').filter({ hasText: game })
+const card = (page: Page, game: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: game }).first()
+const slot = (page: Page, game: string) => page.locator('button.slot').filter({ hasText: game })
+const jump = (page: Page, game: string) => strip(page).getByRole('link', { name: `Jump back in to ${game}` })
+
+const keep = (page: Page, entries: Record<string, unknown>) =>
+  page.evaluate(
+    (entries) => entries.forEach(([key, text]) => localStorage.setItem(key!, text!)),
+    Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]),
+  )
+
+/** What the SDK leaves behind once this device and the cloud agree on a save. */
+async function agree(page: Page, game: GameId, key: string, save: Json) {
+  await putSave(page, game, save)
+  const { user } = await (await page.request.get(`${API}/auth/session`)).json()
+  const { etag } = (await getSave(page, game))!
+  await keep(page, { [key]: save, [`kslop.sync.${key}`]: { userId: user.id, etag, sent: null, deferred: null, savedAt: null, schemaVersion: 1 } })
+  return etag
+}
+
+async function openLibrary(page: Page) {
+  // Once it is quiet, the page is listening for keys.
+  await page.goto(STORE, { waitUntil: 'networkidle' })
+  await expect(strip(page)).toBeVisible()
+}
+
+async function openSaves(page: Page, hash = '') {
+  await page.goto(`${STORE}saves/${hash}`)
+  await expect(page.locator('.account')).toHaveAttribute('data-status', /guest|signed-in/)
+  await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
+}
+
+test.describe('the activity strip', () => {
+  test('says which copy of each save is newer, on the Library and on Saves', async ({ page }) => {
+    await signIn(page, newName())
+    const night = await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { stars: { 'hub-0': 1 } } })
+    await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+    await postStats(page, 'cyberworlds', { label: '1 of 7 worlds' })
+    await keep(page, { 'fuhdev.ride.v1': { route: 2 } })
+    const both = async (states: Record<string, string>) => {
+      for (const open of [() => page.goto(STORE), () => openSaves(page)]) {
+        await open()
+        for (const [game, state] of Object.entries(states)) await expect(line(page, game)).toContainText(state)
+        await expectNoSidewaysScroll(page)
+      }
+    }
+    await both({ 'NIGHTLINE 90': 'Synced', Cyberworlds: 'Synced', 'Fuh You Dev Tycoon': 'Local only', 'Wirt Dash': 'No save yet' })
+    await expect(line(page, 'Cyberworlds')).toContainText('Played just now')
+    await expect(line(page, 'Wirt Dash')).toContainText('Not played yet')
+
+    // One is played on here, the other somewhere else.
+    await keep(page, { nightline90: { version: 1, career: { stars: { 'hub-0': 2 } } } })
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, (await getSave(page, 'cyberworlds'))!.etag)
+    await both({ 'NIGHTLINE 90': 'Local newer', Cyberworlds: 'Cloud newer' })
+    // The words on the row are as they were, and its light agrees with the strip.
+    await expect(slot(page, 'NIGHTLINE 90').locator('.light')).toHaveText('In cloud just now')
+    await expect(slot(page, 'NIGHTLINE 90').locator('.light')).toHaveAttribute('data-light', 'warn')
+
+    // Then the first is played somewhere else too.
+    await putSave(page, 'nightline-90', { version: 1, career: { stars: { 'hub-0': 3 } } }, night)
+    await both({ 'NIGHTLINE 90': 'Copies differ' })
+  })
+
+  test('is honest with a guest, and stays the same size when the account arrives', async ({ page }) => {
+    await page.goto(STORE)
+    await expect(strip(page).getByRole('button', { name: 'Jump back in' })).toBeDisabled()
+    await expect(strip(page).getByRole('link', { name: 'Open Saves' })).toHaveAttribute('href', '/kslop/saves/')
+    await keep(page, { nightline90: { career: { stars: { 'hub-0': 2 } } } })
+
+    let answer = () => {}
+    const asked = new Promise<void>((resolve) => (answer = resolve))
+    await page.route(`${API}/auth/session?*`, async (route) => {
+      await asked
+      await route.continue()
+    })
+    await page.reload()
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('Checking')
+    const before = await strip(page).boundingBox()
+    answer()
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('Local only')
+    expect(await strip(page).boundingBox()).toEqual(before)
+    await page.unrouteAll({ behavior: 'wait' })
+  })
+
+  test('says only what it knows with the API out of reach', async ({ page }) => {
+    allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
+    await page.route(`${API}/**`, (route) => route.abort())
+    await page.goto(STORE)
+    await keep(page, { nightline90: { career: { stars: { 'hub-0': 2 } } }, 'kslop.play.nightline-90': { lastPlayedAt: Date.now(), sessions: 1, summary: null } })
+    await page.reload()
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('On this device')
+    await expect(line(page, 'NIGHTLINE 90')).toContainText('Played just now')
+    await expect(jump(page, 'NIGHTLINE 90')).toBeVisible()
+  })
+
+  test('Jump back in opens the game played last, and never a locked one', async ({ page }) => {
+    await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
+    await page.goto(STORE)
+    const now = Date.now()
+    await keep(page, { 'kslop.launched.fuhdev': now - 3 * 3_600_000, 'kslop.launched.wirt-dash': now - 26 * 3_600_000, 'kslop.launched.cyberworlds': now })
+    await page.reload()
+    await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Played 3 hours ago')
+    await expect(line(page, 'Wirt Dash')).toContainText('Played yesterday')
+    await expect(strip(page).getByRole('link', { name: 'Open Saves' })).toHaveAttribute('href', '/kslop/saves/#fuhdev')
+    await strip(page).getByRole('link', { name: 'Open Saves' }).click()
+    await expect(slot(page, 'Fuh You Dev Tycoon')).toHaveAttribute('aria-expanded', 'true')
+
+    await jump(page, 'Fuh You Dev Tycoon').click()
+    await expect(page).toHaveURL('https://kaushrajesh.com/fuhdev/')
+    await openSaves(page)
+    await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Played just now')
+  })
+})
+
+test.describe('the keyboard', () => {
+  test.skip(({ isMobile }) => isMobile, 'needs a keyboard')
+
+  test('Home and End reach the ends of the shelf, which is one stop for Tab', async ({ page }) => {
+    await openLibrary(page)
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('End')
+    await expect(card(page, 'Wirt Dash')).toBeFocused()
+    await expect(page.locator('.shelf a[tabindex="0"]')).toHaveCount(1)
+    await expect(card(page, 'Wirt Dash')).toHaveAttribute('tabindex', '0')
+    await page.keyboard.press('Home')
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+
+    // Down is the strip, clear of the bar along the bottom, and up comes back to the same card.
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowDown')
+    const saves = strip(page).getByRole('link', { name: 'Open Saves' })
+    await expect(saves).toBeFocused()
+    const [key, legend] = [await saves.boundingBox(), await page.locator('.legend').boundingBox()]
+    expect(key!.y + key!.height).toBeLessThan(legend!.y)
+    await page.keyboard.press('ArrowUp')
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+  })
+
+  test('a row on Saves opens to the right and is there to come back to', async ({ page }) => {
+    await openSaves(page, '#nightline-90')
+    await slot(page, 'NIGHTLINE 90').focus()
+    await page.keyboard.press('End')
+    await expect(slot(page, 'Wirt Dash')).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(slot(page, 'Wirt Dash')).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.getByRole('tab', { selected: true })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('button', { name: 'Import JSON' })).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(slot(page, 'Wirt Dash')).toBeFocused()
+    await page.keyboard.press('Home')
+    await expect(slot(page, 'NIGHTLINE 90')).toBeFocused()
+  })
+
+  test('a dialog gives focus back, or passes it on when the key that opened it has gone', async ({ page }) => {
+    await signIn(page, newName())
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+    await openSaves(page, '#cyberworlds')
+
+    const remove = page.getByRole('button', { name: 'Delete cloud save' })
+    await remove.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(remove).toBeFocused()
+
+    // With the save gone there is nothing left to delete, so the copy it was in takes over.
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(page.getByRole('tab', { selected: true })).toBeFocused()
+
+    const leave = page.getByRole('button', { name: 'Delete account', exact: true })
+    await leave.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('button', { name: 'Keep account' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(leave).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Playing as a guest' })).toBeVisible()
+    await expect(slot(page, 'Cyberworlds')).toBeFocused()
+  })
+})
+
+test('nothing on the way around animates for someone who asked for less motion', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openLibrary(page)
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('End')
+  await expect(card(page, 'Wirt Dash')).toBeFocused()
+  expect(await page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+})
+
+test.describe('a controller', () => {
+  test.skip(({ isMobile }) => isMobile, 'one screen size is enough')
+
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => {
+      const pad = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }
+      let pads: unknown[] = [null]
+      navigator.getGamepads = () => pads as Gamepad[]
+      const request = window.requestAnimationFrame.bind(window)
+      const state = { frames: 0, pad, plug: (on: boolean) => {
+        pads = [on ? pad : null]
+        dispatchEvent(new Event(on ? 'gamepadconnected' : 'gamepaddisconnected'))
+      } }
+      window.requestAnimationFrame = (run) => {
+        state.frames++
+        return request(run)
+      }
+      Object.assign(window, { pads: state })
+    }),
+  )
+
+  type Pads = { pads: { frames: number; pad: { axes: number[]; buttons: { pressed: boolean }[] }; plug(on: boolean): void } }
+  const plug = (page: Page, on: boolean) => page.evaluate((on) => (window as unknown as Pads).pads.plug(on), on)
+  const framesIn = async (page: Page, ms: number) => {
+    const count = () => page.evaluate(() => (window as unknown as Pads).pads.frames)
+    const before = await count()
+    await page.waitForTimeout(ms)
+    return (await count()) - before
+  }
+  /** Long enough for the page to have looked at the controller. */
+  const twoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  const press = async (page: Page, button: number) => {
+    for (const pressed of [true, false]) {
+      await page.evaluate(([button, pressed]) => void ((window as unknown as Pads).pads.pad.buttons[button]!.pressed = pressed), [button, pressed] as const)
+      await twoFrames(page)
+    }
+  }
+  const [A, B, DOWN, RIGHT] = [0, 1, 13, 15]
+
+  test('is only listened to while it is connected', async ({ page }) => {
+    const chunks: string[] = []
+    page.on('request', (request) => request.url().includes('/gamepad-') && chunks.push(request.url()))
+    await page.goto(STORE, { waitUntil: 'networkidle' })
+    expect(await framesIn(page, 500)).toBe(0)
+    expect(chunks).toEqual([])
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    expect(chunks).toHaveLength(1)
+    await plug(page, false)
+    await expect.poll(() => framesIn(page, 300)).toBe(0)
+  })
+
+  test('goes from the shelf to a save and back out, with the ring showing', async ({ page }) => {
+    await signIn(page, newName())
+    await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+    await page.goto(STORE)
+    // A mouse first, which would otherwise hide the ring.
+    await page.locator('.pitch').click()
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+
+    await press(page, RIGHT)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+    expect(await card(page, 'NIGHTLINE').evaluate((node) => node.matches(':focus-visible'))).toBe(true)
+    await press(page, RIGHT)
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    await expect(page.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+    await press(page, RIGHT)
+    await press(page, RIGHT)
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}saves/#cyberworlds`)
+    await expect(slot(page, 'Cyberworlds')).toBeFocused()
+
+    // B closes a dialog without leaving the page, then leaves it.
+    const remove = page.getByRole('button', { name: 'Delete cloud save' })
+    await press(page, RIGHT)
+    await press(page, DOWN)
+    await press(page, RIGHT)
+    await press(page, RIGHT)
+    await expect(remove).toBeFocused()
+    await press(page, A)
+    await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
+    await press(page, B)
+    await expect(page.getByRole('dialog')).toBeHidden()
+    await expect(remove).toBeFocused()
+    await press(page, B)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+  })
+
+  test('a stick held to one side walks along the shelf, and a button held down acts once', async ({ page }) => {
+    await openLibrary(page)
+    // Already leaning when it wakes, which is not a choice.
+    const lean = async (x: number) => {
+      await page.evaluate((x) => void ((window as unknown as Pads).pads.pad.axes[0] = x), x)
+      await twoFrames(page)
+    }
+    await lean(1)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 300)).toBeGreaterThan(0)
+    await expect(page.locator('.shelf a:focus')).toHaveCount(0)
+    await lean(0)
+    await press(page, RIGHT)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+    await lean(1)
+    await expect(card(page, 'Wirt Dash')).toBeFocused()
+    await lean(0)
+
+    await page.evaluate(() => void ((window as unknown as Pads).pads.pad.buttons[0]!.pressed = true))
+    await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
+    await page.waitForTimeout(700)
+    await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
+  })
+})

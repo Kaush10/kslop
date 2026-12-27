@@ -74,16 +74,34 @@ export function cloudText(game: Game, { text }: DeviceSave): string | null {
   return cloud
 }
 
-export async function verifySave(record: GameRecord) {
+/** Which copy has moved on since the two last agreed. When both have, or they never did, they are `apart`. */
+type Copies = 'synced' | 'device' | 'cloud' | 'apart'
+
+/** How the save on this device compared with the cloud's, for as long as its text stays the same. */
+export interface Checked {
+  text: string
+  cloudText: string
+  copies: Copies
+}
+
+/** Tells the copies apart by the rules the SDK syncs by, from the note it left here and what the API lists. */
+export async function checkSave(record: GameRecord, userId: string): Promise<GameRecord & { checked?: Checked | undefined }> {
   const { gameId, save } = record
   const game = GAMES.find((game) => game.id === gameId)
-  if (!save || !game) return record
-  const device = readDeviceSave(game)
-  if (!device) return record
-  const text = cloudText(game, device)
-  if (text === null || bytesOf(text) !== save.bytes) return record
-  const etag = await etagOf(save.schemaVersion, text).catch(() => null)
-  return etag === save.etag ? { ...record, verifiedText: device.text, verifiedCloudText: text } : record
+  const device = save && game && readDeviceSave(game)
+  const text = device && cloudText(game, device)
+  if (!text) return record
+  const compare = async (): Promise<Copies> => {
+    if (bytesOf(text) === save.bytes && (await etagOf(save.schemaVersion, text)) === save.etag) return 'synced'
+    const note = readNote(noteName(game))
+    if (note?.userId !== userId) return 'apart'
+    if (note.etag === save.etag) return 'device'
+    if (note.etag && (await etagOf(note.schemaVersion, text)) === note.etag) return 'cloud'
+    // This device's last upload arrived, but the answer never did.
+    return note.sent === save.etag ? 'device' : 'apart'
+  }
+  const copies = await compare().catch(() => undefined)
+  return { ...record, checked: copies && { text: device.text, cloudText: text, copies } }
 }
 
 /** Everything the storefront says about where a player stands in one game. */
@@ -97,6 +115,8 @@ export interface Standing {
   /** The light, and the words beside it. */
   light: 'on' | 'warn' | 'off'
   status: string
+  /** Where the save is in two words, for the activity strip. */
+  sync: string
 }
 
 export type Standings = Record<GameId, Standing>
@@ -111,9 +131,19 @@ export function standing(game: Game, account: Account): Standing {
   const launched = readLaunch(game.id)
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, launched) || null
   const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(cloud, record!.stats ?? local) : (device?.progress ?? null)
-  const [light, status] = describe(account, device, cloud, record?.verifiedText)
-  const verifiedCloudText = device && device.text === record?.verifiedText ? record.verifiedCloudText : undefined
-  return { device, cloud, verifiedCloudText, lastPlayedAt, progress, light, status }
+  const checked = device?.text === record?.checked?.text ? record?.checked : undefined
+  const synced = checked?.copies === 'synced'
+  const [light, sync] = freshness(account, device, cloud, checked?.copies)
+  return {
+    device,
+    cloud,
+    verifiedCloudText: synced ? checked.cloudText : undefined,
+    lastPlayedAt,
+    progress,
+    light,
+    status: describe(account, device, cloud, synced),
+    sync,
+  }
 }
 
 /** Whether the save here is someone else's, or one the cloud has moved on from. */
@@ -127,13 +157,26 @@ function isBehind(game: Game, { user }: Account, cloud: ListedSave): boolean {
 /** An API that does not say yet leaves the last session's summary as the best guess. */
 const cloudProgress = ({ progress }: ListedSave, stats: PlayStats | null) => (progress === undefined ? (stats?.summary ?? null) : progress)
 
-function describe(account: Account, device: DeviceSave | null, cloud: ListedSave | null, verifiedText?: string): [Standing['light'], string] {
-  if (cloud) {
-    const label = device && device.text === verifiedText ? 'Synced' : 'In cloud'
-    return ['on', `${label} ${ago(cloud.updatedAt)}`]
-  }
-  if (device) return account.status === 'signed-in' ? ['warn', 'Only on this device'] : ['off', 'Saved on this device']
-  return ['off', 'No save yet']
+function describe(account: Account, device: DeviceSave | null, cloud: ListedSave | null, synced: boolean): string {
+  if (cloud) return `${synced ? 'Synced' : 'In cloud'} ${ago(cloud.updatedAt)}`
+  if (device) return account.status === 'signed-in' ? 'Only on this device' : 'Saved on this device'
+  return 'No save yet'
+}
+
+const COPIES: Record<Copies, [Standing['light'], string]> = {
+  synced: ['on', 'Synced'],
+  device: ['warn', 'Local newer'],
+  cloud: ['warn', 'Cloud newer'],
+  apart: ['warn', 'Copies differ'],
+}
+
+function freshness({ status }: Account, device: DeviceSave | null, cloud: ListedSave | null, copies?: Copies): [Standing['light'], string] {
+  if (status === 'loading') return ['off', 'Checking']
+  if (cloud) return copies ? COPIES[copies] : ['on', 'In cloud']
+  if (!device) return ['off', 'No save yet']
+  // Signed out or offline, a save that has an owner may well be in their cloud too.
+  if (status === 'offline' || (status === 'guest' && device.owner)) return ['off', 'On this device']
+  return [status === 'guest' ? 'off' : 'warn', 'Local only']
 }
 
 const launchKey = (id: GameId) => `kslop.launched.${id}`

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
 import { distance } from '../src/focus'
 import { noteKey } from 'kslop/storage'
-import { ago, cloudText, readDeviceSave, size, standing, verifySave } from '../src/standing'
+import { ago, cloudText, readDeviceSave, size, standing, checkSave } from '../src/standing'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -76,15 +76,15 @@ it('only says synced while the device save matches the cloud hash', async () => 
   vi.stubGlobal('localStorage', { getItem: (key: string) => key === game.saveKey ? local : null })
   try {
     const record = { gameId: game.id, save, stats: null }
-    const status = (checked: Awaited<ReturnType<typeof verifySave>>) =>
+    const status = (checked: Awaited<ReturnType<typeof checkSave>>) =>
       standing(game, { status: 'signed-in', user: null, games: { cyberworlds: checked } }).status
-    expect(status(await verifySave(record))).toBe('In cloud just now')
+    expect(status(await checkSave(record, 'me'))).toBe('In cloud just now')
     local = text
-    const match = await verifySave(record)
+    const match = await checkSave(record, 'me')
     expect(status(match)).toBe('Synced just now')
     local = '{"level":2}'
     expect(status(match)).toBe('In cloud just now')
-    expect(status(await verifySave(record))).toBe('In cloud just now')
+    expect(status(await checkSave(record, 'me'))).toBe('In cloud just now')
   } finally {
     vi.unstubAllGlobals()
   }
@@ -146,5 +146,41 @@ describe('what each game shares with the cloud', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('which copy of a save is newer', () => {
+  const game = GAMES.find(({ id }) => id === 'cyberworlds')!
+  const [older, here, there] = ['{"level":1}', '{"level":2}', '{"level":3}'] as const
+  const tag = (text: string) => etagOf(1, text)
+
+  /** The two words the strip shows, given the text here, the text in the cloud and what the SDK last noted. */
+  async function words(local: string, remote: string, note: object | null) {
+    const stored: Record<string, string | null> = { 'cyberworlds.journey': local, [noteKey('cyberworlds.journey')]: note && JSON.stringify({ schemaVersion: 1, ...note }) }
+    vi.stubGlobal('localStorage', { getItem: (key: string) => stored[key] ?? null })
+    try {
+      const save = { schemaVersion: 1, bytes: remote.length, updatedAt: Date.now(), etag: await tag(remote) }
+      const record = await checkSave({ gameId: game.id, save, stats: null }, 'me')
+      return standing(game, { status: 'signed-in', user: { id: 'me', name: '', email: '', avatarUrl: null }, games: { cyberworlds: record } }).sync
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+
+  it('is the one that changed since the two last agreed', async () => {
+    const note = { userId: 'me', etag: await tag(older) }
+    expect(await words(older, older, note)).toBe('Synced')
+    expect(await words(here, older, note)).toBe('Local newer')
+    expect(await words(older, there, note)).toBe('Cloud newer')
+    expect(await words(here, there, note)).toBe('Copies differ')
+  })
+
+  it('knows its own upload when the answer to it was lost', async () => {
+    expect(await words(here, there, { userId: 'me', etag: await tag(older), sent: await tag(there) })).toBe('Local newer')
+  })
+
+  it('makes no claim about a save that never synced, or is someone else’s', async () => {
+    expect(await words(here, older, null)).toBe('Copies differ')
+    expect(await words(here, older, { userId: 'someone', etag: await tag(older) })).toBe('Copies differ')
   })
 })
