@@ -2,8 +2,8 @@ import { useRef, useState } from 'react'
 import { type Game, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
-import { ActionIcon, exportSave } from './export'
-import { ago, exact, type Standing } from './standing'
+import { ActionIcon, exact, exportSave } from './export'
+import { ago, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {

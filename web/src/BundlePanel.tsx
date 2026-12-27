@@ -1,7 +1,7 @@
 import type { User } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
 import { useState } from 'react'
-import { type Game, GAMES } from './catalog'
+import { type Game, GAMES, GAMES_BY_ID } from './catalog'
 import type { Side } from './export'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
 import { ago, type Standings } from './standing'
@@ -29,16 +29,23 @@ export async function readBundle(file: File): Promise<Bundle | string> {
   if (Number.isNaN(time)) return NOT_A_BUNDLE
   const ids = Object.keys(saves)
   if (!ids.length) return 'There are no saves in this file.'
-  if (!ids.every((id) => GAMES.some((game) => game.id === id))) {
-    return 'This file has a save for a game that is not on kslop, so none of it can be imported.'
+  for (let i = 0; i < ids.length; i++) {
+    if (!Object.hasOwn(GAMES_BY_ID, ids[i]!)) {
+      return 'This file has a save for a game that is not on kslop, so none of it can be imported.'
+    }
   }
-  const entries = GAMES.filter(({ id }) => id in saves).map((game) => {
+  const entries: Bundle['entries'] = []
+  let valid = false
+  for (let i = 0; i < GAMES.length; i++) {
+    const game = GAMES[i]!
+    if (!Object.hasOwn(saves, game.id)) continue
     const entry = saves[game.id]
     const { source, save } = isRecord(entry) ? entry : {}
     const read = check(game, source === 'cloud' || source === 'device' ? save : null)
-    return { game, source: source as Side, read: read ?? `This is not a ${game.name} save.` }
-  })
-  if (entries.every(({ read }) => typeof read === 'string')) return entries.map(({ read }) => read).join(' ')
+    if (read && typeof read !== 'string') valid = true
+    entries.push({ game, source: source as Side, read: read ?? `This is not a ${game.name} save.` })
+  }
+  if (!valid) return entries.map(({ read }) => read).join(' ')
   return { name: file.name, exportedAt: time, entries }
 }
 

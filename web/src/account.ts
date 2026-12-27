@@ -1,4 +1,4 @@
-import { API_BASE, type CloudSave, type GameId, type GameRecord, type SessionWithSaves, type User } from 'kslop/contract'
+import { API_BASE, type GameId, type GameRecord, type SessionWithSaves, type User } from 'kslop/contract'
 import { useSyncExternalStore } from 'react'
 import { type Checked, hasDeviceSave } from './standing'
 
@@ -14,17 +14,16 @@ export interface Account {
 let account: Account = { status: 'loading', user: null, games: {} }
 let revision = 0
 const listeners = new Set<() => void>()
+let onChange: ((prev: Account, next: Account) => void) | undefined
 
 export const getAccount = () => account
 export const currentUser = (user: User | null) => account.user?.id === user?.id
-
-/** Each listed copy owns its in-flight or completed read until the session or version changes. */
-export const saveReads = new Map<GameId, { etag?: string; read?: Promise<CloudSave> }>()
+export const onAccountChange = (fn: (prev: Account, next: Account) => void) => {
+  onChange = fn
+}
 
 function set(next: Account) {
-  for (const id of saveReads.keys()) {
-    if (!currentUser(next.user) || account.games[id]?.save?.etag !== next.games[id]?.save?.etag) saveReads.delete(id)
-  }
+  onChange?.(account, next)
   revision++
   account = next
   for (const notify of listeners) notify()

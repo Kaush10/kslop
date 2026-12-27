@@ -11,6 +11,18 @@ const ACTION_ICONS = {
   delete: 'M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.6l.7-11M8.5 8.5v5M11.5 8.5v5',
 }
 
+const exactFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
+const exactCache = new Map<number, string>()
+
+export function exact(time: number): string {
+  let formatted = exactCache.get(time)
+  if (formatted !== undefined) return formatted
+  formatted = exactFormat.format(time)
+  if (exactCache.size >= 32) exactCache.clear()
+  exactCache.set(time, formatted)
+  return formatted
+}
+
 export const ActionIcon = ({ name }: { name: keyof typeof ACTION_ICONS }) =>
   createElement('svg', { className: 'icon', viewBox: '0 0 20 20', 'aria-hidden': 'true' }, createElement('path', { d: ACTION_ICONS[name] }))
 

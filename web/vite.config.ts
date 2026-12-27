@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { type Page, PAGES } from './src/pages.ts'
@@ -32,6 +34,57 @@ const stripPreloadHelper = (): Plugin => ({
   load(id) {
     if (id === '\0vite/preload-helper.js')
       return 'export const __vitePreload = (fn) => fn(); export const __vitePreloadThunk = (fn) => fn().then((r) => r?.());'
+  },
+})
+
+const REACT_CJS_ENTRIES: Record<string, string> = {
+  'react/index': 'react.production.js',
+  'react/jsx-runtime': 'react-jsx-runtime.production.js',
+  'react-dom/index': 'react-dom.production.js',
+  'react-dom/client': 'react-dom-client.production.js',
+}
+
+/**
+ * React ships CommonJS production files, so Rolldown cannot tree-shake unused exports (e.g. Children, Component,
+ * preconnect/preload, hydrateRoot) or CJS wrappers. Exposing the production files as ESM lets Rolldown drop only what
+ * this app does not import.
+ */
+const reactEsm = (): Plugin => ({
+  name: 'react-esm',
+  enforce: 'pre',
+  apply: 'build',
+  load(id) {
+    const match = id.split('?')[0]?.match(/^(.*\/node_modules\/(react|react-dom))\/(index|client|jsx-runtime)\.js$/)
+    if (!match) return
+    const [, dir, pkg, entry] = match
+    const file = REACT_CJS_ENTRIES[`${pkg}/${entry}`]
+    if (!file) return
+    const src = readFileSync(join(dir!, 'cjs', file), 'utf8')
+    if (/\bmodule\.exports\b|\bexports\b(?!\.\w+\s*=)/.test(src)) return
+    let out = src.replace(/"use strict";\s*/, '')
+    const imports: string[] = []
+    const reqs: { name: string; spec: string }[] = []
+    out = out.replace(/var\s+\w+\s*=\s*require\("[^"]+"\)(?:\s*,\s*\w+\s*=\s*require\("[^"]+"\))*;/g, (stmt) => {
+      for (const [, name, spec] of stmt.matchAll(/(\w+)\s*=\s*require\("([^"]+)"\)/g)) reqs.push({ name: name!, spec: spec! })
+      return ''
+    })
+    if (/\brequire\s*\(/.test(out)) return
+    for (const { name, spec } of reqs) {
+      if (spec === 'scheduler') {
+        imports.push(`import * as ${name} from "${spec}";`)
+      } else {
+        const props = [...new Set([...out.matchAll(new RegExp(`\\b${name}\\.(\\w+)`, 'g'))].map((m) => m[1]!))]
+        imports.push(`import { ${props.map((p) => `${p} as __${name}_${p}`).join(', ')} } from "${spec}";`)
+        for (const p of props) out = out.replace(new RegExp(`\\b${name}\\.${p}\\b`, 'g'), `__${name}_${p}`)
+      }
+    }
+    const exported: string[] = []
+    out = out.replace(/^exports\.(\w+)\s*=/gm, (_, name: string) => {
+      const local = `__cjs_exp_${name}`
+      exported.push(`${local} as ${name}`)
+      return `var ${local} =`
+    })
+    return `${imports.join('\n')}\n${out}\nexport { ${exported.join(', ')} };\n`
   },
 })
 
@@ -75,7 +128,7 @@ const pages = (): Plugin => ({
 
 export default defineConfig({
   base: BASE,
-  plugins: [stripPreloadHelper(), react(), pages()],
+  plugins: [stripPreloadHelper(), reactEsm(), react(), pages()],
   // Each page's HTML names what to preload, and every browser with ES2024 can.
   build: { target: 'es2024', assetsInlineLimit: 0, modulePreload: false },
   // GitHub Pages sends no "Vary: Origin". With it, Safari ignores the preloaded font and fetches it again.
