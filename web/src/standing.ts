@@ -1,5 +1,6 @@
 import { type GameId, type GameRecord, keyStorage, type ListedSave, type PlayStats, type PlaySummary, readLocalPlay } from 'kslop'
 import { etagOf } from 'kslop/contract'
+import { isRecord } from 'kslop/progress'
 import { readNote } from 'kslop/storage'
 import type { Account } from './account'
 import { type Game, GAMES, WIRT_RECORDS } from './catalog'
@@ -22,12 +23,12 @@ export const noteName = (game: Game) => [game.saveKey].flat()[0]!
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
     const save: unknown = typeof game.saveKey === 'string' ? JSON.parse(localStorage.getItem(game.saveKey) ?? 'null') : keyStorage(game.saveKey).read()
-    if (typeof save !== 'object' || save === null) return null
+    if (!isRecord(save)) return null
     const text = JSON.stringify(save)
     return {
       text,
       bytes: bytesOf(text),
-      progress: game.progress(save as Record<string, unknown>),
+      progress: game.progress(save),
       owner: readNote(noteName(game))?.userId ?? null,
     }
   } catch {
@@ -48,7 +49,11 @@ function wirtRecords(save: Record<string, unknown>) {
 }
 
 /** A NIGHTLINE 90 ghost stays on its device. On its own it can be larger than the cloud takes. */
-export const withoutGhost = (save: unknown) => JSON.stringify(save, (key, value) => (key === 'replay' ? undefined : value))
+export function withoutGhost(save: Record<string, unknown>) {
+  if (!isRecord(save.best) || !('replay' in save.best)) return JSON.stringify(save)
+  const { replay: _, ...best } = save.best
+  return JSON.stringify({ ...save, best })
+}
 
 /** What the game itself would upload from this device, as the same text, or null when there is no progress to send. */
 export function cloudText(game: Game, { text }: DeviceSave): string | null {
@@ -133,7 +138,8 @@ export function noteLaunch(id: GameId): void {
 
 function readLaunch(id: GameId): number {
   try {
-    return Number(localStorage.getItem(launchKey(id)))
+    const time = Number(localStorage.getItem(launchKey(id)))
+    return Number.isSafeInteger(time) ? time : 0
   } catch {
     return 0
   }

@@ -13,12 +13,13 @@ export interface Account {
 
 /** What the API said when a sign-in came back without a session. Read once, then gone from the address bar. */
 export const signInResult = new URLSearchParams(location.search).get('signin')
-if (signInResult) history.replaceState(history.state, '', location.pathname)
+if (signInResult) history.replaceState(history.state, '', location.pathname + location.hash)
 
 let account: Account = { status: 'loading', user: null, games: {} }
 let revision = 0
 const listeners = new Set<() => void>()
-const saveCache = new Map<string, CloudSave>()
+const saveCache = new Map<GameId, CloudSave>()
+export const currentUser = (user: User | null) => account.user?.id === user?.id
 
 function set(next: Account) {
   if (next.user?.id !== account.user?.id) saveCache.clear()
@@ -36,7 +37,7 @@ async function call(path: string, method = 'GET', userId?: string, init: { body?
     headers: { ...init.headers, ...(userId && { 'X-Kslop-User': userId }) },
   })
   // A 409 is an answer: the cloud save is not the one named.
-  if (!response.ok && response.status !== 409) throw new Error(`The API answered ${response.status}`)
+  if (!response.ok && !(method === 'PUT' && response.status === 409)) throw new Error(`The API answered ${response.status}`)
   return response
 }
 
@@ -57,24 +58,26 @@ export async function refresh(): Promise<void> {
   }
 }
 
-export const signInUrl = (kind: 'google' | 'mock') => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + location.pathname)}`
+export const signInUrl = (kind: 'google' | 'mock') => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + location.pathname + location.hash)}`
 
 export async function signOut(userId: string): Promise<void> {
   await call('/auth/logout', 'POST', userId)
-  guest()
+  if (account.user?.id === userId) guest()
 }
 
 export async function deleteAccount(userId: string): Promise<void> {
   await call('/api/account', 'DELETE', userId)
-  guest()
+  if (account.user?.id === userId) guest()
 }
 
+/** Inspection can reuse the listed copy. A restore rechecks both the session and the save on the server. */
 export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
-  const userId = account.user!.id
-  const key = etag ? `${userId}:${id}:${etag}` : null
-  const cached = key ? saveCache.get(key) : undefined
-  const save = cached ?? ((await (await call(`/api/saves/${id}`, 'GET', userId)).json()) as CloudSave)
-  saveCache.set(`${userId}:${id}:${save.etag}`, save)
+  const user = account.user!
+  const cached = saveCache.get(id)
+  if (cached && cached.etag === etag) return cached
+  const save = (await (await call(`/api/saves/${id}`, 'GET', user.id)).json()) as CloudSave
+  if (!currentUser(user) || (etag && save.etag !== etag)) throw new Error('Save changed')
+  saveCache.set(id, save)
   return save
 }
 
@@ -87,12 +90,15 @@ export async function putSave(id: GameId, userId: string, body: string, replacin
   return response.status === 409 ? null : ((await response.json()) as SaveInfo)
 }
 
-export async function deleteSave(id: GameId, userId: string): Promise<void> {
-  await call(`/api/saves/${id}`, 'DELETE', userId)
-  for (const key of saveCache.keys()) {
-    if (key.startsWith(`${userId}:${id}:`)) saveCache.delete(key)
+export async function deleteSave(id: GameId, userId: string, etag: string): Promise<void> {
+  try {
+    await call(`/api/saves/${id}`, 'DELETE', userId, { headers: { 'If-Match': `"${etag}"` } })
+  } finally {
+    if (account.user?.id === userId) {
+      saveCache.delete(id)
+      await refresh()
+    }
   }
-  await refresh()
 }
 
 export const useAccount = () =>

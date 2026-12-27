@@ -1,4 +1,4 @@
-import { type CloudSave, etagOf, type Json, type PlayStats, type Session, type User } from './contract'
+import { type CloudSave, etagOf, type Json, matchTag, type PlayStats, unchangedSince, type Session, type User } from './contract'
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
@@ -6,6 +6,10 @@ const json = (body: unknown, status = 200) => Response.json(body, { status })
 export function createFakeApi(user: User) {
   const saves = new Map<string, CloudSave>()
   const stats = new Map<string, PlayStats>()
+  async function makeSave(payload: Json, schemaVersion: number, updatedAt: number) {
+    const text = JSON.stringify(payload)
+    return { schemaVersion, payload, updatedAt, etag: await etagOf(schemaVersion, text), bytes: new TextEncoder().encode(text).length }
+  }
   const api = {
     signedIn: false,
     online: true,
@@ -15,8 +19,7 @@ export function createFakeApi(user: User) {
     stats,
     /** Saves as another device would, replacing whatever is there. */
     async store(gameId: string, payload: Json, schemaVersion = 1, updatedAt = Date.now()) {
-      const text = JSON.stringify(payload)
-      const save = { schemaVersion, payload, updatedAt, etag: await etagOf(schemaVersion, text), bytes: text.length }
+      const save = await makeSave(payload, schemaVersion, updatedAt)
       saves.set(gameId, save)
       return save
     },
@@ -33,21 +36,24 @@ export function createFakeApi(user: User) {
       const [, , kind, gameId] = pathname.split('/') as [string, string, string, string]
       const body = init.body ? JSON.parse(init.body as string) : undefined
       if (kind === 'stats') {
-        const play = { lastPlayedAt: Date.now(), sessions: (stats.get(gameId)?.sessions ?? 0) + 1, summary: body.summary ?? null }
+        const play = { lastPlayedAt: Date.now(), sessions: (stats.get(gameId)?.sessions ?? 0) + 1, summary: body.summary ?? stats.get(gameId)?.summary ?? null }
         stats.set(gameId, play)
         return json(play)
       }
-      const stored = saves.get(gameId)
       if (method === 'GET') {
+        const stored = saves.get(gameId)
         if (!stored) return new Response(null, { status: 204 })
-        const ifNoneMatch = new Headers(init.headers).get('If-None-Match')?.replaceAll('"', '')
-        if (ifNoneMatch === stored.etag) return new Response(null, { status: 304, headers: { ETag: `"${stored.etag}"` } })
+        const ifNoneMatch = new Headers(init.headers).get('If-None-Match')
+        if (unchangedSince(ifNoneMatch, stored.etag)) return new Response(null, { status: 304, headers: { ETag: `"${stored.etag}"` } })
         return Response.json(stored, { status: 200, headers: { ETag: `"${stored.etag}"` } })
       }
-      const etag = await etagOf(body.schemaVersion, JSON.stringify(body.payload))
-      const seen = new Headers(init.headers).get('If-Match')?.replaceAll('"', '')
-      if (stored && stored.etag !== etag && stored.etag !== seen) return json({ error: 'conflict', server: stored }, 409)
-      return json(await api.store(gameId, body.payload, body.schemaVersion))
+      const save = await makeSave(body.payload, body.schemaVersion, Date.now())
+      const seen = matchTag(new Headers(init.headers).get('If-Match'))
+      const current = saves.get(gameId)
+      if (current && current.etag !== save.etag && current.etag !== seen) return json({ error: 'conflict', server: current }, 409)
+      if (current?.etag !== save.etag) saves.set(gameId, save)
+      const { payload: _, ...info } = saves.get(gameId)!
+      return json(info)
     },
   }
   return api

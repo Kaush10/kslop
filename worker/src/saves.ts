@@ -6,10 +6,12 @@ import {
   type GameId,
   type GameRecord,
   type ListedSave,
+  matchTag,
   MAX_SAVE_BYTES,
   type PlayStats,
   type PlaySummary,
   type SaveInfo,
+  unchangedSince,
 } from 'kslop/contract'
 import { isRecord, PROGRESS } from 'kslop/progress'
 import { HttpError, json, readJson } from './http'
@@ -41,15 +43,19 @@ type ListedRow = { gameId: GameId; progress_source: string | null } & SaveInfo
 /** A payload can be any JSON, and only an object can be a game's save. */
 function toListed({ gameId, progress_source, ...info }: ListedRow): ListedSave {
   const save: unknown = JSON.parse(progress_source ?? 'null')
-  return { ...info, progress: isRecord(save) ? PROGRESS[gameId](save) : null }
+  return { ...info, progress: isRecord(save) && GAME_IDS.includes(gameId) ? PROGRESS[gameId](save) : null }
 }
 
 type StatsRow = Omit<PlayStats, 'summary'> & { summary_json: string | null }
 
-const toStats = ({ summary_json, ...stats }: StatsRow): PlayStats => ({
-  ...stats,
-  summary: summary_json === null ? null : JSON.parse(summary_json),
-})
+function toStats({ summary_json, ...stats }: StatsRow): PlayStats {
+  try {
+    return { ...stats, summary: summary_json === null ? null : parseSummary(JSON.parse(summary_json)) }
+  } catch {
+    // A damaged last-play summary must not hide the player's saves or fail a recorded session.
+    return { ...stats, summary: null }
+  }
+}
 
 export const sessionSavesQueries = (db: D1Database, sessionId: string, now: number) =>
   [
@@ -89,11 +95,6 @@ export async function listSaves(db: D1Database, sessionId: string, expectedUser:
   return json({ games: formatGames(saves!.results, stats!.results) })
 }
 
-const stripEtag = (value: string) => value.trim().replace(/^W\//, '').replaceAll('"', '')
-
-const matchesEtag = (header: string | null, etag: string) =>
-  header !== null && header.split(',').some((part) => stripEtag(part) === etag)
-
 export async function getSave(
   request: Request,
   db: D1Database,
@@ -102,7 +103,7 @@ export async function getSave(
   gameId: GameId,
 ): Promise<Response> {
   const ifNoneMatch = request.headers.get('If-None-Match')
-  const singleIfNoneMatch = ifNoneMatch && !ifNoneMatch.includes(',') ? stripEtag(ifNoneMatch) : null
+  const singleIfNoneMatch = matchTag(ifNoneMatch)
   const row = await db
     .prepare(
       `SELECT
@@ -122,7 +123,7 @@ export async function getSave(
   // Having no save yet is normal, and a 404 would put an error in every new player's console.
   if (row.etag === null) return new Response(null, { status: 204 })
   const etagHeader = `"${row.etag}"`
-  if (matchesEtag(ifNoneMatch, row.etag)) {
+  if (unchangedSince(ifNoneMatch, row.etag)) {
     return new Response(null, { status: 304, headers: { ETag: etagHeader, 'Cache-Control': 'no-store' } })
   }
   const { userId: _, ...save } = row
@@ -139,9 +140,12 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
   if (payload === undefined) throw new HttpError(400, { error: 'missing_payload' })
 
   const payloadJson = JSON.stringify(payload)
+  // Short exponents can expand several times over when the SDK serializes the save again.
+  const compact = `{"schemaVersion":${schemaVersion},"payload":${payloadJson}}`
+  if (new TextEncoder().encode(compact).length > MAX_SAVE_BYTES) throw new HttpError(413, { error: 'too_large', limit: MAX_SAVE_BYTES })
   const etag = await etagOf(schemaVersion as number, payloadJson)
-  const seen = request.headers.get('If-Match')?.replaceAll('"', '') ?? null
-  const [written, stored] = await db.batch([
+  const seen = matchTag(request.headers.get('If-Match'))
+  const [, stored] = await db.batch([
     db
       .prepare(
         `INSERT INTO game_saves (user_id, game_id, schema_version, payload_json, updated_at, etag)
@@ -149,8 +153,7 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
          ON CONFLICT (user_id, game_id) DO UPDATE SET
            schema_version = excluded.schema_version, payload_json = excluded.payload_json,
            updated_at = excluded.updated_at, etag = excluded.etag
-         WHERE game_saves.etag IN (?6, ?7)
-         RETURNING etag`,
+         WHERE game_saves.etag = ?7 AND game_saves.etag <> ?6`,
       )
       .bind(userId, gameId, schemaVersion, payloadJson, Date.now(), etag, seen),
     db
@@ -161,13 +164,18 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
       .bind(userId, gameId, etag),
   ])
   const row = stored!.results[0] as SaveRow
-  if (!written!.results.length) return json({ error: 'conflict', server: toSave(row) } satisfies ConflictBody, 409)
+  if (row.etag !== etag) return json({ error: 'conflict', server: toSave(row) } satisfies ConflictBody, 409)
   const { payload_json: _, ...info } = row
   return json(info satisfies SaveInfo)
 }
 
-export async function deleteSave(db: D1Database, userId: string, gameId: GameId): Promise<Response> {
-  await db.prepare('DELETE FROM game_saves WHERE user_id = ? AND game_id = ?').bind(userId, gameId).run()
+export async function deleteSave(request: Request, db: D1Database, userId: string, gameId: GameId): Promise<Response> {
+  const expected = request.headers.get('If-Match')
+  const result = await db
+    .prepare('DELETE FROM game_saves WHERE user_id = ? AND game_id = ? AND (? IS NULL OR etag = ?)')
+    .bind(userId, gameId, expected, matchTag(expected))
+    .run()
+  if (expected !== null && !result.meta.changes) throw new HttpError(409, { error: 'conflict' })
   return new Response(null, { status: 204 })
 }
 

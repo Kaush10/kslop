@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Browser, freshDatabase, signIn } from './browser'
 
@@ -41,6 +42,26 @@ describe('cloud saves', () => {
     expect(await stale.json()).toMatchObject({ etag: info.etag, payload })
   })
 
+  it('checks the player before answering a conditional read or listing', async () => {
+    const tag = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
+    const headers = { 'If-None-Match': `"old", W/"${tag}"`, 'X-Kslop-User': 'previous' }
+    for (const path of ['/api/saves/fuhdev', '/api/saves', '/auth/session?include=saves']) {
+      expect((await player.send(path, { headers })).status).toBe(401)
+    }
+    expect((await player.send('/api/saves/fuhdev', { headers: { 'If-None-Match': headers['If-None-Match'] } })).status).toBe(304)
+  })
+
+  it('only replaces or deletes the exact strong tag shown', async () => {
+    const path = '/api/saves/fuhdev'
+    const tag = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
+    const malformed = { 'If-Match': `""${tag}""` }
+    expect((await player.send(path, { method: 'PUT', headers: malformed, body: { schemaVersion: 1, payload: {} } })).status).toBe(409)
+    const next = await etagOf(await put(player, 'fuhdev', { aura: 2 }, tag))
+    const remove = (etag: string) => player.send(path, { method: 'DELETE', headers: { 'If-Match': `"${etag}"` } })
+    expect((await remove(tag)).status).toBe(409)
+    expect((await remove(next)).status).toBe(204)
+  })
+
   it('replaces a save when the etag matches, and the etag moves on', async () => {
     const first = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
     const replaced = await put(player, 'fuhdev', { aura: 2 }, first)
@@ -65,8 +86,9 @@ describe('cloud saves', () => {
 
   it('takes the same save twice, so a retry after a lost answer is not a conflict', async () => {
     const first = await etagOf(await put(player, 'fuhdev', { aura: 1 }))
-    await put(player, 'fuhdev', { aura: 2 }, first)
-    expect((await put(player, 'fuhdev', { aura: 2 }, first)).status).toBe(200)
+    const written = await (await put(player, 'fuhdev', { aura: 2 }, first)).json()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000)
+    expect(await (await put(player, 'fuhdev', { aura: 2 }, first)).json()).toEqual(written)
   })
 
   it('lets one of two writers from the same copy win', async () => {
@@ -115,6 +137,7 @@ describe('what a save may be', () => {
 
   it.each([
     ['text that is not JSON', '{oops', 'bad_json'],
+    ['a number that would be saved as null', '{"schemaVersion":1,"payload":{"score":1e999}}', 'bad_json'],
     ['a bare list', '[]', 'bad_json'],
     ['no payload', '{"schemaVersion":1}', 'missing_payload'],
     ['a schema version that is not a whole number', '{"schemaVersion":1.5,"payload":{}}', 'bad_schema_version'],
@@ -122,6 +145,12 @@ describe('what a save may be', () => {
     const response = await player.send('/api/saves/fuhdev', { method: 'PUT', body })
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({ error })
+  })
+
+  it('bounds the stored copy even when short JSON exponents expand', async () => {
+    const body = `{"schemaVersion":1,"payload":[${'1e20,'.repeat(13000)}0]}`
+    expect((await player.send('/api/saves/fuhdev', { method: 'PUT', body })).status).toBe(413)
+    expect((await player.send('/api/saves/fuhdev')).status).toBe(204)
   })
 
   it('refuses a game that is not in the catalog', async () => {
@@ -153,6 +182,15 @@ describe('what a save may be', () => {
 
 describe('play stats', () => {
   const play = (summary?: unknown) => player.send('/api/stats/cyberworlds', { method: 'POST', body: { summary } })
+
+  it('isolates a corrupt summary from both listings and the next play', async () => {
+    await play({ label: 'Started' })
+    await env.DB.prepare("UPDATE play_stats SET summary_json = '{'").run()
+    for (const path of ['/auth/session?include=saves', '/api/saves']) {
+      expect(await (await player.send(path)).json()).toMatchObject({ games: [{ stats: { summary: null, sessions: 1 } }] })
+    }
+    expect(await (await play()).json()).toMatchObject({ sessions: 2, summary: null })
+  })
 
   it('counts sessions and keeps the latest summary', async () => {
     await play({ label: '2 of 7 worlds', progress: 0.25 })
@@ -215,6 +253,21 @@ describe('progress in the list of saves', () => {
       fuhdev: { label: 'Line 6 of 10', progress: 0.5 },
       'wirt-dash': { label: '2 of 10 tracks', progress: 0.2 },
     })
+  })
+
+  it('keeps both listings usable with malformed and partial game fields', async () => {
+    await put(player, 'nightline-90', { career: { stars: { a: 2, b: -8, c: 1.5 } } })
+    await put(player, 'cyberworlds', [{ awakened: true }])
+    await put(player, 'fuhdev', { 'fuhdev.slot': { toString: null } })
+    await put(player, 'wirt-dash', { best: [null, 2], scores: { 2: 0 } })
+    expect(await listed()).toEqual({
+      'nightline-90': { label: '2 of 48 stars', progress: 2 / 48 },
+      cyberworlds: null,
+      fuhdev: null,
+      'wirt-dash': { label: '1 of 10 tracks', progress: 0.1 },
+    })
+    const list = await (await player.send('/api/saves')).json()
+    expect(list).toMatchObject({ games: expect.arrayContaining([{ gameId: 'fuhdev', save: expect.objectContaining({ progress: null }), stats: null }]) })
   })
 
   it('follows a save that replaces another', async () => {

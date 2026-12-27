@@ -79,3 +79,16 @@ export async function etagOf(schemaVersion: number, payloadJson: string): Promis
     .replaceAll('/', '_')
     .replaceAll('=', '')
 }
+
+/** A write must name one exact copy. Reads also accept weak validators and lists. */
+export const matchTag = (header: string | null) => header?.match(/^"([\w-]+)"$/)?.[1] ?? null
+export const unchangedSince = (header: string | null, etag: string) =>
+  header === '*' || !!header?.split(',').some((part) => matchTag(part.trim().replace(/^W\//, '')) === etag)
+
+/** Reject damaged UTF-8 and numbers that JSON.stringify would silently turn into null. */
+export function parseJson(bytes: ArrayBuffer): unknown {
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), (_, field) => {
+    if (typeof field === 'number' && !Number.isFinite(field)) throw new SyntaxError()
+    return field
+  })
+}

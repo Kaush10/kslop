@@ -1,10 +1,11 @@
 import type { GameId, Json, PlayStats, PlaySummary } from './contract'
 
 /** localStorage, or memory when the browser refuses it, as private windows and full disks do. */
-const memory = new Map<string, string>()
+const memory = new Map<string, string | null>()
 
 function read(key: string): string | null {
-  if (memory.has(key)) return memory.get(key)!
+  const held = memory.get(key)
+  if (held !== undefined) return held
   try {
     return localStorage.getItem(key)
   } catch {
@@ -21,13 +22,22 @@ export function write(key: string, value: string): void {
   }
 }
 
-function remove(key: string): void {
-  memory.delete(key)
+/** Roll back just the writes that succeeded, in reverse order so each previous state fits the quota. */
+export function writeDevice(values: [string, string | null][]): void {
+  const put = (key: string, value: string | null) => value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value)
+  const undo: [string, string | null][] = []
   try {
-    localStorage.removeItem(key)
-  } catch {
-    // Refused storage holds nothing to remove.
+    for (const [key, value] of values) {
+      const old = localStorage.getItem(key)
+      if (old === value) continue
+      put(key, value)
+      undo.push([key, old])
+    }
+  } catch (error) {
+    for (const [key, old] of undo.reverse()) put(key, old)
+    throw error
   }
+  for (const [key] of values) memory.delete(key)
 }
 
 export function readJson(key: string): Json {
@@ -35,6 +45,14 @@ export function readJson(key: string): Json {
     return JSON.parse(read(key) ?? 'null') as Json
   } catch {
     return null
+  }
+}
+
+export function writeOrRemember(values: [string, string | null][]): void {
+  try {
+    writeDevice(values)
+  } catch {
+    for (const [key, value] of values) memory.set(key, value)
   }
 }
 
@@ -52,10 +70,7 @@ export const keyStorage = (keys: string[]): SaveStorage<Record<string, Json>> =>
     return used.length ? Object.fromEntries(used) : null
   },
   write(save) {
-    for (const key of keys) {
-      if (key in save) write(key, JSON.stringify(save[key]))
-      else remove(key)
-    }
+    writeOrRemember(keys.map((key) => [key, key in save ? JSON.stringify(save[key]) : null]))
   },
 })
 
@@ -76,11 +91,41 @@ export interface SyncNote {
 export const noteKey = (saveKey: string) => `kslop.sync.${saveKey}`
 const playKey = (gameId: GameId) => `kslop.play.${gameId}`
 
-export const readNote = (saveKey: string) => readJson(noteKey(saveKey)) as unknown as SyncNote | null
-export const writeNote = (saveKey: string, note: SyncNote) => write(noteKey(saveKey), JSON.stringify(note))
+export function readNote(saveKey: string, version = 1): SyncNote | null {
+  const raw = read(noteKey(saveKey))
+  if (raw === null) return null
+  let note: Partial<SyncNote> = {}
+  try {
+    note = JSON.parse(raw) ?? {}
+  } catch {
+    // Lost ownership information must not turn another player's save into an unclaimed guest save.
+  }
+  const { userId, schemaVersion, savedAt, etag, sent, deferred } = note
+  const valid = typeof schemaVersion === 'number' && Number.isSafeInteger(schemaVersion) && schemaVersion >= 0
+  return {
+    userId: userId === null || (typeof userId === 'string' && userId) ? userId : 'unknown',
+    schemaVersion: valid ? schemaVersion : version,
+    savedAt: typeof savedAt === 'number' ? savedAt : null,
+    etag: valid && typeof etag === 'string' && /^[\w-]{43}$/.test(etag) ? etag : null,
+    sent: valid && typeof sent === 'string' ? sent : null,
+    deferred: typeof deferred === 'string' ? deferred : null,
+  }
+}
+
+export function writeNote(saveKey: string, note: SyncNote) {
+  const text = JSON.stringify(note)
+  // Never mark the old on-disk save as synced to an in-memory replacement.
+  if (memory.has(saveKey)) memory.set(noteKey(saveKey), text)
+  else write(noteKey(saveKey), text)
+}
 
 /** The last session on this browser, signed in or not. */
-export const readLocalPlay = (gameId: GameId) => readJson(playKey(gameId)) as unknown as PlayStats | null
+export function readLocalPlay(gameId: GameId): PlayStats | null {
+  const play = readJson(playKey(gameId)) as unknown as PlayStats | null
+  if (!play || !Number.isSafeInteger(play.sessions) || play.sessions < 1 || !Number.isSafeInteger(play.lastPlayedAt)) return null
+  if (play.summary && typeof play.summary.label !== 'string') return null
+  return play
+}
 
 export function writeLocalPlay(gameId: GameId, summary: PlaySummary | null): void {
   const last = readLocalPlay(gameId)

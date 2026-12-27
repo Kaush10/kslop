@@ -1,12 +1,13 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
+import { noteKey, writeDevice } from 'kslop/storage'
 import { lazy, type ReactNode, type Ref, Suspense, useEffect, useRef, useState } from 'react'
 import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { usingKeyboard } from './focus'
-import { ago, cloudText, size, type Standings } from './standing'
-import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from './sync'
+import { ago, cloudText, noteName, size, type Standings } from './standing'
+import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
 import { Icon, Light, theme } from './ui'
 
 const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
@@ -15,7 +16,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
   const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
   return (
     <main className="saves">
-      <Header user={account.user} standings={standings} />
+      <Header key={`imports-${account.user?.id}`} user={account.user} standings={standings} />
       <AccountPanel key={account.user?.id} account={account} />
       <ul className="slots" data-group>
         {GAMES.map((game) => (
@@ -58,6 +59,7 @@ const Note = ({ notice }: { notice: Notice | undefined }) =>
 function Header({ user, standings }: { user: User | null; standings: Standings }) {
   const importKey = useRef<HTMLButtonElement>(null)
   const { notice, setNotice, start, dialog } = useActions(() => importKey.current!)
+  const selection = useRef(0)
   const [incoming, setIncoming] = useState<{ bundle: Bundle; Panel: typeof BundlePanel }>()
   const games = savedGames(standings)
 
@@ -73,15 +75,18 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
   }
 
   async function choose(file: File) {
+    const selected = ++selection.current
     // Another file starts over, with every game chosen.
     setIncoming(undefined)
     setNotice(undefined)
     try {
       const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
       const bundle = await readBundle(file)
+      if (selected !== selection.current) return
       if (typeof bundle === 'string') setNotice({ text: bundle, failed: true })
       else setIncoming({ bundle, Panel })
     } catch {
+      if (selected !== selection.current) return
       setNotice({ text: 'Could not open the file. Check your connection, refresh the page and try again.', failed: true })
     }
   }
@@ -386,8 +391,11 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
+  const selection = useRef(0)
   const [backup, setBackup] = useState<Backup & { name: string; bundled: boolean }>()
   const importKey = useRef<HTMLButtonElement>(null)
+  const [lifetime] = useState(() => new AbortController())
+  useEffect(() => () => lifetime.abort(), [lifetime])
   const tabs = useRef<HTMLDivElement>(null)
   // The copy that was changed is the place to carry on from.
   const { notice, setNotice, start, dialog } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
@@ -460,7 +468,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ...replaceHere,
         detail: `The cloud save, saved ${ago(cloud!.updatedAt)}, ${lostHere}`,
         failure: 'Could not restore the save. Check your connection and try again.',
-        run: async () => finish(await restoreCloud(game, user!, standing), 'device', 'Restored to this device.'),
+        run: async () => finish(await restoreCloud(game, user!, standing, lifetime.signal), 'device', 'Restored to this device.'),
       },
       !!device,
     )
@@ -490,8 +498,9 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         act: 'Delete save',
         failure: 'Could not confirm deletion. Check your connection and try again.',
         async run() {
-          if (side === 'cloud') return deleteSave(game.id, user!.id)
-          for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
+          if (side === 'cloud') return deleteSave(game.id, user!.id, cloud!.etag)
+          if (unchanged(game, device)) writeDevice([game.saveKey, noteKey(noteName(game))].flat().map((key) => [key, null]))
+          else setNotice(MOVED)
           await refresh()
         },
       },
@@ -500,7 +509,10 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   }
 
   async function choose(file: File) {
+    const selected = ++selection.current
+    setBackup(undefined)
     const read = await readBackup(game, file)
+    if (selected !== selection.current) return
     const failed = typeof read === 'string'
     setBackup(failed ? undefined : { ...read, name: file.name })
     setNotice(failed ? { text: read, failed } : undefined)

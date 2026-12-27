@@ -1,3 +1,5 @@
+import { parseJson } from 'kslop/contract'
+
 /** Thrown anywhere in a handler. The entry point turns it into a JSON response. */
 export class HttpError extends Error {
   constructor(
@@ -32,7 +34,7 @@ export async function readJson(request: Request, limit: number): Promise<Record<
     }
   }
   try {
-    const value: unknown = JSON.parse(await new Blob(chunks).text())
+    const value = parseJson(await new Blob(chunks).arrayBuffer())
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) return value as Record<string, unknown>
   } catch {
     // Falls through to the same answer as any other body that is not an object.

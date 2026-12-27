@@ -44,6 +44,14 @@ describe('Google sign-in', () => {
     expect(cookie).toMatch(/^__Host-kslop_session=[\w-]{43}\.[\w-]{43}; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure$/)
   })
 
+  it('rolls back the profile if D1 cannot create the session', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await env.DB.prepare("CREATE TRIGGER refuse BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'full'); END").run()
+    const { response } = await signIn(new Browser())
+    expect(response.status).toBe(500)
+    expect(await count('users')).toBe(0)
+  })
+
   it('keeps one account per Google user and refreshes its name', async () => {
     const [first, second] = [new Browser(), new Browser()]
     await signIn(first)
@@ -58,6 +66,7 @@ describe('Google sign-in', () => {
     ['a user-info trick', 'https://kaushrajesh.com@evil.example/'],
     ['another subdomain', 'https://other.kaushrajesh.com/'],
     ['plain http', 'http://kaushrajesh.com/'],
+    ['a blob with the site’s origin', `blob:${SITE}/some-id`],
     ['a script', 'javascript:alert(1)'],
     ['a relative path', '/kslop/'],
     ['localhost, which only local config allows', 'http://localhost:5173/kslop/'],
@@ -92,6 +101,14 @@ describe('a sign-in that does not check out', () => {
     google.challenge = consent.get('code_challenge')!
     const response = await victim.visit(`/auth/google/callback?code=abc&state=${consent.get('state')}`)
     await expectRefused(victim, response, `${SITE}/kslop/?signin=failed`)
+  })
+
+  it('keeps the active sign-in when an older tab returns first', async () => {
+    const browser = new Browser()
+    const old = await start(browser)
+    const current = await start(browser)
+    await browser.visit(`/auth/google/callback?state=${old.get('state')}`)
+    expect(browser.jar.get('__Host-kslop_state')).toBe(current.get('state'))
   })
 
   it('uses each state once', async () => {
@@ -160,6 +177,8 @@ describe('sessions', () => {
     const browser = new Browser()
     await signIn(browser)
     const token = browser.jar.get('__Host-kslop_session')!
+    browser.jar.set('__Host-kslop_session', token + '.extra')
+    expect(await session(browser)).toEqual({ authenticated: false })
     const last = token.at(-2) === 'A' ? 'B' : 'A'
     browser.jar.set('__Host-kslop_session', token.slice(0, -2) + last + token.at(-1))
     expect(await session(browser)).toEqual({ authenticated: false })
@@ -255,6 +274,12 @@ describe('origins', () => {
     await signIn(browser)
     expect((await browser.send('/auth/logout', { method: 'POST', origin })).status).toBe(403)
     expect(await session(browser)).toMatchObject({ authenticated: true })
+  })
+
+  it('does not admit an empty Origin through a trailing comma in the allowlist', async () => {
+    const browser = new Browser({ ALLOWED_ORIGINS: `${SITE},` })
+    const response = await browser.send('/auth/logout', { method: 'POST', headers: { Origin: '' } })
+    expect(response.status).toBe(403)
   })
 
   it('lets the site read with cookies and tells other sites nothing', async () => {

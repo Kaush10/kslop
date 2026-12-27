@@ -753,3 +753,101 @@ describe('the account badge', () => {
     expect(box.childElementCount).toBe(0)
   })
 })
+
+describe('sync across storage and session changes', () => {
+  it('asks before uploading a save whose ownership note is damaged', async () => {
+    localStorage.setItem(KEY, '{"level":7}')
+    localStorage.setItem(`kslop.sync.${KEY}`, '{"userId":')
+    api.signedIn = true
+    const client = open()
+    expect(await client.loadSave()).toMatchObject({ payload: { level: 7 } })
+    expect(client.conflict()?.otherAccount).toBe(true)
+    expect(inCloud()).toBeUndefined()
+  })
+
+  it('keeps a memory-only upload from relabelling the older save on disk', async () => {
+    const key = 'quota-save'
+    const client = await synced({ localStorageKey: key })
+    const before = localStorage.getItem(`kslop.sync.${key}`)
+    const write = Storage.prototype.setItem
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, name, value) {
+      if (name === key) throw new DOMException('full', 'QuotaExceededError')
+      write.call(this, name, value)
+    })
+    try {
+      client.save({ level: 6 })
+      await client.sync()
+      expect(inCloud()).toEqual({ level: 6 })
+      expect(localStorage.getItem(key)).toBe('{"level":5}')
+      expect(localStorage.getItem(`kslop.sync.${key}`)).toBe(before)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('rejects a 304 for another tag instead of authorizing a pending upload', async () => {
+    const client = await synced()
+    client.destroy()
+    localStorage.setItem(KEY, '{"level":6}')
+    const again = open({
+      fetch: (input, init) => new Headers(init?.headers).has('If-None-Match')
+        ? Promise.resolve(new Response(null, { status: 304, headers: { ETag: '"wrong"' } }))
+        : api.fetch(input, init),
+    })
+    await again.loadSave()
+    expect(again.state.status).toBe('offline')
+    expect(inCloud()).toEqual({ level: 5 })
+  })
+
+  it('does not use a cached tag to downgrade a save written by a newer game', async () => {
+    const newer = await synced({ schemaVersion: 2 })
+    newer.destroy()
+    const older = open()
+    await older.loadSave()
+    expect(older.state.status).toBe('newer')
+    older.save({ level: 6 })
+    await settle()
+    await older.sync()
+    expect(inCloud()).toEqual({ level: 5 })
+  })
+
+  it('discards a download when another tab finishes a newer sync first', async () => {
+    const first = await synced({ onCloudSave: vi.fn() })
+    await api.store('fuhdev', { level: 6 })
+    const send = api.fetch
+    vi.spyOn(api, 'fetch').mockImplementationOnce(send).mockImplementationOnce(async (input, init) => {
+      const reply = await send(input, init)
+      await api.store('fuhdev', { level: 7 })
+      await open().loadSave()
+      return reply
+    })
+    await first.sync()
+    expect(onDevice()).toEqual({ level: 7 })
+  })
+
+  it('drops an in-flight download when a session check is queued after sign-out', async () => {
+    const onCloudSave = vi.fn()
+    const client = await synced({ onCloudSave })
+    await api.store('fuhdev', { level: 9 })
+    const send = api.fetch
+    vi.spyOn(api, 'fetch').mockImplementationOnce(send).mockImplementationOnce(async (input, init) => {
+      const reply = await send(input, init)
+      api.signedIn = false
+      dispatchEvent(new Event('focus'))
+      return reply
+    })
+    await client.sync()
+    await settle()
+    expect(client.state.status).toBe('guest')
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(onDevice()).toEqual({ level: 5 })
+  })
+
+  it('checks the cookie again before applying the cloud side of a conflict', async () => {
+    const client = await conflicted({ onCloudSave: vi.fn() })
+    switchPlayer()
+    await client.resolveConflict('cloud')
+    expect(onDevice()).toEqual({ level: 6 })
+    expect(client.state.status).toBe('guest')
+  })
+})
