@@ -1,5 +1,6 @@
 import type { GameId } from 'kslop/contract'
 import { useRef, useState } from 'react'
+import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { paths } from './router'
 import { ago, type Standings } from './standing'
@@ -86,6 +87,8 @@ export function Home({ game, onSelect, standings }: Props) {
               <Link
                 to={paths.game(other)}
                 aria-current={other === game}
+                // Tab stops at the chosen card, and the arrow keys go to the rest.
+                tabIndex={other === game ? 0 : -1}
                 {...(other === game && { 'data-entry': true, 'data-first': true })}
                 onFocus={() => choose(other)}
                 onPointerEnter={({ pointerType }) => {
@@ -116,6 +119,7 @@ export function Home({ game, onSelect, standings }: Props) {
           )
         })}
       </ul>
+      <Activity standings={standings} />
     </main>
   )
 }

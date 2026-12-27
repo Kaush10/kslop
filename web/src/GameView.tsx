@@ -105,6 +105,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
               type="button"
               aria-label={caption}
               aria-current={index === at}
+              tabIndex={index === at ? 0 : -1}
               data-entry={index === at || undefined}
               onClick={show}
               onFocus={show}

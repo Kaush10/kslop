@@ -40,6 +40,8 @@
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
   color-scheme: dark;
+  /* Keeps what the arrow keys reach clear of the bars fixed to the bottom. */
+  scroll-padding-bottom: calc(var(--legend) + var(--tabs) + 16px);
   background: var(--obsidian);
   color: var(--bone);
   font: 450 16px/1.5 Archivo, system-ui, sans-serif;
@@ -451,6 +453,8 @@ kbd {
 
 .home .stage {
   z-index: -1;
+  /* The art ends above the activity strip, so that the shelf does not climb over what is in it. */
+  bottom: 110px;
 }
 
 .home .stage::after {
@@ -1014,6 +1018,42 @@ kbd {
 
 .saves > .strip {
   margin-top: 20px;
+}
+
+.saves > .activity {
+  margin: -12px 0 32px;
+}
+
+.home .activity {
+  margin: 0 var(--gutter) 22px;
+}
+
+/* Three short lines a game, whatever they say, so nothing moves when the account arrives. */
+.activity ul {
+  flex: 1 1 620px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 14px 20px;
+}
+
+.activity li {
+  display: grid;
+  color: var(--ash);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.activity strong {
+  overflow: hidden;
+  color: var(--bone);
+  font-size: 16px;
+  text-overflow: ellipsis;
+}
+
+/* The last game played, and the key that goes back to it. */
+.activity [aria-current] strong,
+.activity a .icon {
+  color: var(--accent);
 }
 
 .picks {
