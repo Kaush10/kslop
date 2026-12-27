@@ -1,7 +1,8 @@
-import { MAX_SAVE_BYTES, type PlaySummary, type User } from 'kslop/contract'
+import { type GameId, MAX_SAVE_BYTES, type PlaySummary, type User } from 'kslop/contract'
+import { FUHDEV_KEYS, isRecord } from 'kslop/progress'
 import { noteKey, readNote, type SyncNote, writeNote } from 'kslop/storage'
 import { fetchSave, putSave, refresh } from './account'
-import type { Game } from './catalog'
+import { type Game, WIRT_RECORDS } from './catalog'
 import { bytesOf, cloudText, type DeviceSave, noteName, readDeviceSave, size, type Standing, type Standings, withoutGhost } from './standing'
 
 export type Fields = Record<string, unknown>
@@ -33,9 +34,33 @@ export const parse = async (file: File): Promise<unknown> => {
 /** The entries of a file from Export all saves. No game keeps a save in this shape. */
 export const bundled = (json: unknown) => (isFields(json) && isFields(json.saves) ? json.saves : null)
 
+/** Whether what is in a file is one of this game's saves. */
+const ACCEPTS: Record<GameId, (save: Fields) => boolean> = {
+  'nightline-90': ({ career, best }) => isRecord(career) || (isRecord(best) && typeof best.score === 'number'),
+  cyberworlds(save) {
+    const worlds = Object.values(save)
+    return worlds.length > 0 && worlds.every((world) => isRecord(world) && ('awakened' in world || 'act' in world))
+  },
+  fuhdev({ 'fuhdev.slot': slot = 0, ...rides }) {
+    const found = Object.entries(rides)
+    return (
+      [0, 1, 2].includes(slot as number) &&
+      found.length > 0 &&
+      found.every(([key, ride]) => FUHDEV_KEYS.includes(key) && isRecord(ride) && typeof ride.route === 'number')
+    )
+  },
+  'wirt-dash'(save) {
+    const tables = WIRT_RECORDS.filter((name) => name in save).map((name) => save[name])
+    return (
+      (tables.length > 0 || typeof save.legacyTrack === 'number') &&
+      tables.every((table) => isRecord(table) && Object.keys(table).every((track) => Number(track) > 0))
+    )
+  },
+}
+
 /** The save ready to import, what is wrong with it, or null when it is not this game's. */
 export function check(game: Game, save: unknown): Backup | string | null {
-  if (!isFields(save) || !game.accepts(save)) return null
+  if (!isFields(save) || !ACCEPTS[game.id](save)) return null
   if (bytesOf(withoutGhost(save)) > MAX_SAVE_BYTES) return tooLarge(`${game.name} save`)
   return { game, save, bytes: bytesOf(JSON.stringify(save)), progress: game.progress(save) }
 }

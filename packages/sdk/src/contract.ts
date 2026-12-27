@@ -42,16 +42,22 @@ export interface CloudSave extends SaveInfo {
   payload: Json
 }
 
+/** A save as the API lists it, without its contents. */
+export interface ListedSave extends SaveInfo {
+  /** How far the save itself has got. Null when that is nowhere yet. An API older than this field leaves it out. */
+  progress?: PlaySummary | null
+}
+
 export interface PlayStats {
   lastPlayedAt: number
   sessions: number
   summary: PlaySummary | null
 }
 
-/** One entry of `GET /api/saves`. */
+/** One entry of `GET /api/saves` and `GET /auth/session?include=saves`. */
 export interface GameRecord {
   gameId: GameId
-  save: SaveInfo | null
+  save: ListedSave | null
   stats: PlayStats | null
 }
 

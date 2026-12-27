@@ -5,11 +5,13 @@ import {
   GAME_IDS,
   type GameId,
   type GameRecord,
+  type ListedSave,
   MAX_SAVE_BYTES,
   type PlayStats,
   type PlaySummary,
   type SaveInfo,
 } from 'kslop/contract'
+import { isRecord, PROGRESS } from 'kslop/progress'
 import { HttpError, json, readJson } from './http'
 
 export function parseGameId(raw: string): GameId {
@@ -24,6 +26,24 @@ type SaveRow = SaveInfo & { payload_json: string }
 
 const toSave = ({ payload_json, ...info }: SaveRow): CloudSave => ({ ...info, payload: JSON.parse(payload_json) })
 
+/**
+ * What a listing reads progress from. NIGHTLINE 90 and Wirt Dash saves can be large, so D1 hands over only the fields that
+ * count. SQLite refuses JSON nested past 1,000 levels, which must not keep a player from signing in.
+ */
+const PROGRESS_SOURCE = `CASE
+  WHEN NOT json_valid(payload_json) THEN NULL
+  WHEN game_id = 'nightline-90' THEN json_object('career', payload_json -> '$.career')
+  WHEN game_id = 'wirt-dash' THEN json_object('best', payload_json -> '$.best', 'scores', payload_json -> '$.scores')
+  ELSE payload_json END AS progress_source`
+
+type ListedRow = { gameId: GameId; progress_source: string | null } & SaveInfo
+
+/** A payload can be any JSON, and only an object can be a game's save. */
+function toListed({ gameId, progress_source, ...info }: ListedRow): ListedSave {
+  const save: unknown = JSON.parse(progress_source ?? 'null')
+  return { ...info, progress: isRecord(save) ? PROGRESS[gameId](save) : null }
+}
+
 type StatsRow = Omit<PlayStats, 'summary'> & { summary_json: string | null }
 
 const toStats = ({ summary_json, ...stats }: StatsRow): PlayStats => ({
@@ -35,7 +55,7 @@ export const sessionSavesQueries = (db: D1Database, sessionId: string, now: numb
   [
     db
       .prepare(
-        `SELECT game_id AS gameId, ${INFO} FROM game_saves
+        `SELECT game_id AS gameId, ${INFO}, ${PROGRESS_SOURCE} FROM game_saves
          WHERE user_id = (SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?)`,
       )
       .bind(sessionId, now),
@@ -48,7 +68,7 @@ export const sessionSavesQueries = (db: D1Database, sessionId: string, now: numb
   ] as const
 
 export function formatGames(saves: unknown[], stats: unknown[]): GameRecord[] {
-  const saved = new Map((saves as ({ gameId: GameId } & SaveInfo)[]).map(({ gameId, ...info }) => [gameId, info]))
+  const saved = new Map((saves as ListedRow[]).map((row) => [row.gameId, toListed(row)]))
   const played = new Map((stats as ({ gameId: GameId } & StatsRow)[]).map(({ gameId, ...row }) => [gameId, toStats(row)]))
   const games: GameRecord[] = GAME_IDS.map((gameId) => ({
     gameId,

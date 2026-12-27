@@ -183,7 +183,7 @@ describe('play stats', () => {
     await play({ label: '1 of 7 worlds' })
     const expectedGames = [
       { gameId: 'cyberworlds', save: null, stats: { lastPlayedAt: expect.any(Number), sessions: 1, summary: { label: '1 of 7 worlds' } } },
-      { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: expect.any(Number), etag: expect.any(String), bytes: 10 }, stats: null },
+      { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: expect.any(Number), etag: expect.any(String), bytes: 10, progress: null }, stats: null },
     ]
     expect(await (await player.send('/api/saves')).json()).toEqual({ games: expectedGames })
     expect(await (await player.send('/auth/session?include=saves')).json()).toEqual({
@@ -192,5 +192,47 @@ describe('play stats', () => {
       games: expectedGames,
     })
     expect(await (await new Browser().send('/auth/session?include=saves')).json()).toEqual({ authenticated: false })
+  })
+})
+
+describe('progress in the list of saves', () => {
+  const listed = async () => {
+    const response = await player.send('/auth/session?include=saves')
+    expect(response.status).toBe(200)
+    const { games } = await response.json<{ games: { gameId: string; save: { progress: unknown } }[] }>()
+    return Object.fromEntries(games.map(({ gameId, save }) => [gameId, save.progress]))
+  }
+
+  it('comes from each save itself, whatever the last session said', async () => {
+    await put(player, 'nightline-90', { version: 2, best: { score: 9 }, career: { credits: 5, stars: { 'hub-0': 3, 'loop-1': 2 } } })
+    await put(player, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: false } })
+    await put(player, 'fuhdev', { 'fuhdev.ride.v1': { route: 1 }, 'fuhdev.ride.v1.2': { route: 5 }, 'fuhdev.slot': 1 })
+    await put(player, 'wirt-dash', { best: { 1: 41.2 }, tapes: { 1: 'x'.repeat(100_000) }, scores: { 1: 5, 2: 0 } })
+    await player.send('/api/stats/nightline-90', { method: 'POST', body: { summary: { label: '40 of 48 stars', progress: 0.8 } } })
+    expect(await listed()).toEqual({
+      'nightline-90': { label: '5 of 48 stars', progress: 5 / 48 },
+      cyberworlds: { label: '1 of 7 worlds', progress: 1 / 7 },
+      fuhdev: { label: 'Line 6 of 10', progress: 0.5 },
+      'wirt-dash': { label: '2 of 10 tracks', progress: 0.2 },
+    })
+  })
+
+  it('follows a save that replaces another', async () => {
+    const etag = await etagOf(await put(player, 'cyberworlds', { zenith: { awakened: true } }))
+    await put(player, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, etag)
+    expect(await listed()).toEqual({ cyberworlds: { label: '2 of 7 worlds', progress: 2 / 7 } })
+  })
+
+  it.each([
+    ['nothing', 'null'],
+    ['text', '"hello"'],
+    ['a list', '[1,2]'],
+    ['nested past what SQLite reads', '['.repeat(1500) + ']'.repeat(1500)],
+  ])('is null for a save that is %s, and the player can still sign in', async (_, payload) => {
+    for (const game of ['nightline-90', 'cyberworlds', 'fuhdev', 'wirt-dash']) {
+      const body = `{"schemaVersion":1,"payload":${payload}}`
+      expect((await player.send(`/api/saves/${game}`, { method: 'PUT', body })).status).toBe(200)
+    }
+    expect(await listed()).toEqual({ 'nightline-90': null, cyberworlds: null, fuhdev: null, 'wirt-dash': null })
   })
 })

@@ -709,10 +709,41 @@ test('the Library shows what was played on another device since this one last sy
   await expect(page.locator('.card').filter({ hasText: 'NIGHTLINE 90' })).toContainText('3 of 48 stars')
 })
 
-test('the Library knows the last session here before the API has heard of it', async ({ page }) => {
+test('a browser that has never seen these saves shows how far each one really got', async ({ page }) => {
   await signIn(page, newName())
-  await putSave(page, 'nightline-90', progress(3), undefined, 2)
-  await keep(page, 'kslop.play.nightline-90', { lastPlayedAt: Date.now(), sessions: 1, summary: { label: '3 of 48 stars' } })
+  await putSave(page, 'nightline-90', progress(5), undefined, 2)
+  await putSave(page, 'cyberworlds', JOURNEY)
+  await putSave(page, 'fuhdev', { 'fuhdev.ride.v1': { route: 4 }, 'fuhdev.slot': 0 }, undefined, 8)
+  await putSave(page, 'wirt-dash', { best: { 1: 41.2, 2: 50 } }, undefined, 3)
+  // The last session ended on some other save.
+  await postStats(page, 'nightline-90', { label: '3 of 48 stars', progress: 3 / 48 })
+  await postStats(page, 'wirt-dash', { label: '9 of 10 tracks', progress: 0.9 })
+  expect(Object.keys(await everything(page))).toEqual([])
+
+  const asked: string[] = []
+  page.on('request', (request) => request.url().startsWith(API) && asked.push(request.url().slice(API.length)))
+  const label = { 'NIGHTLINE 90': '5 of 48 stars', Cyberworlds: '2 of 7 worlds', 'Fuh You Dev Tycoon': 'Line 5 of 10', 'Wirt Dash': '2 of 10 tracks' }
+  await page.goto(STORE, { waitUntil: 'networkidle' })
+  for (const [name, text] of Object.entries(label)) await expect(page.locator('.card').filter({ hasText: name })).toContainText(text)
+  expect(asked).toEqual(['/auth/session?include=saves'])
+
+  await page.locator('.card').filter({ hasText: 'NIGHTLINE 90' }).getByRole('link').first().click()
+  await expect(page.locator('.playbar')).toContainText('5 of 48 stars')
+  await page.goto(`${STORE}games/wirt-dash/`, { waitUntil: 'networkidle' })
+  await expect(page.locator('.playbar')).toContainText('2 of 10 tracks')
+  expect(asked).toEqual(['/auth/session?include=saves', '/auth/session?include=saves'])
+})
+
+test('with an API that does not report progress yet, the Library goes by the last session', async ({ page }) => {
+  await page.route(`${API}/auth/session?include=saves`, async (route) => {
+    const response = await route.fetch()
+    const session = (await response.json()) as { games?: { save: { progress?: unknown } | null }[] }
+    for (const { save } of session.games ?? []) delete save?.progress
+    await route.fulfill({ response, json: session })
+  })
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', progress(5), undefined, 2)
+  await postStats(page, 'nightline-90', { label: '3 of 48 stars', progress: 3 / 48 })
   await page.goto(STORE)
   await expect(page.locator('.card').filter({ hasText: 'NIGHTLINE 90' })).toContainText('3 of 48 stars')
 })

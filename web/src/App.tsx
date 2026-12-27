@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { type Account, refresh, useAccount } from './account'
 import { GAMES } from './catalog'
 import { listenForKeys, usingKeyboard } from './focus'
-import { GameView } from './GameView'
 import { Home } from './Home'
+import { GameView, load, Saves } from './load'
 import { PAGES } from './pages'
 import { back, paths, useRoute } from './router'
-import { Saves } from './Saves'
 import { allStandings } from './standing'
 import { Support } from './Support'
 import { Icon, Link } from './ui'
@@ -37,6 +36,14 @@ export function App() {
     }
   }, [])
 
+  useEffect(() => {
+    // Once this page has all it needs, the others are fetched too, so that opening one does not have to wait.
+    const preload = () => (['game', 'saves'] as const).forEach((view) => load(view)?.catch(() => {}))
+    if (document.readyState === 'complete') return preload()
+    addEventListener('load', preload, { once: true })
+    return () => removeEventListener('load', preload)
+  }, [])
+
   useEffect(() => listenForKeys(() => route.view !== 'home' && back()), [route])
 
   const arrived = useRef(false)
@@ -51,8 +58,9 @@ export function App() {
     <>
       <TopBar view={route.view} account={account} />
       {route.view === 'home' && <Home game={spotlight} onSelect={setSpotlight} standings={standings} />}
-      {route.view === 'game' && <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} />}
-      {route.view === 'saves' && <Saves first={route.game} account={account} standings={standings} />}
+      {route.view === 'game' &&
+        (GameView ? <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} /> : <Missing title={route.game.name} />)}
+      {route.view === 'saves' && (Saves ? <Saves first={route.game} account={account} standings={standings} /> : <Missing title="Saves" />)}
       {route.view === 'support' && <Support />}
       <footer className="legend" aria-hidden="true">
         <span>
@@ -76,6 +84,18 @@ export function App() {
     </>
   )
 }
+
+/** Shown only when a page was opened by its address and the rest of it never came. */
+const Missing = ({ title }: { title: string }) => (
+  <main className="saves">
+    <header>
+      <h1>{title}</h1>
+      <p className="notice" role="alert">
+        Could not open this page. Check your connection, then refresh.
+      </p>
+    </header>
+  </main>
+)
 
 function TopBar({ view, account: { status, user } }: { view: string; account: Account }) {
   const tabs = [
