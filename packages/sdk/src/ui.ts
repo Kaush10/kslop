@@ -141,9 +141,13 @@ export function mountAccountBadge(
     }
     if (user) {
       menu.append(
-        key('Sign out', () => {
-          close()
-          void client.signOut()
+        key('Sign out', async () => {
+          if (await client.signOut()) close()
+          else if (menu && client.state.user === user) {
+            const message = menu.querySelector('p')!
+            message.setAttribute('role', 'alert')
+            message.textContent = 'Could not confirm sign-out. Try again.'
+          }
         }),
       )
     } else menu.append(key('Sign in with Google', () => client.openSignIn(), true))

@@ -66,10 +66,10 @@ export async function signIn(page: Page, name: string, returnTo = STORE) {
 }
 
 /** Talks to the API as the signed-in player, the way a game on another device would. */
-export async function putSave(page: Page, game: GameId, payload: Json, etag?: string) {
+export async function putSave(page: Page, game: GameId, payload: Json, etag?: string, schemaVersion = 1) {
   const response = await page.request.put(`${API}/api/saves/${game}`, {
     headers: { Origin: SITE, ...(etag && { 'If-Match': `"${etag}"` }) },
-    data: { schemaVersion: 1, payload },
+    data: { schemaVersion, payload },
   })
   expect(response.status()).toBe(200)
 }

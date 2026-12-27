@@ -17,43 +17,61 @@ export const signInResult = new URLSearchParams(location.search).get('signin')
 if (signInResult) history.replaceState(history.state, '', location.pathname)
 
 let account: Account = { status: 'loading', user: null, games: {} }
+let revision = 0
 const listeners = new Set<() => void>()
 
 function set(next: Account) {
+  revision++
   account = next
   for (const notify of listeners) notify()
 }
 
-async function call(path: string, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(`${API}${path}`, { credentials: 'include', ...init })
+async function call(path: string, method = 'GET', userId?: string): Promise<Response> {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    credentials: 'include',
+    signal: AbortSignal.timeout(10_000),
+    headers: userId ? { 'X-Kslop-User': userId } : {},
+  })
   if (!response.ok) throw new Error(`The API answered ${response.status}`)
   return response
 }
 
+const guest = () => set({ status: 'guest', user: null, games: {} })
+
 export async function refresh(): Promise<void> {
+  // A late read must not restore an account after logout or deletion.
+  const current = ++revision
   try {
     const session = (await (await call('/auth/session')).json()) as Session
-    if (!session.authenticated) return set({ status: 'guest', user: null, games: {} })
-    const { games } = (await (await call('/api/saves')).json()) as { games: GameRecord[] }
+    if (current !== revision) return
+    if (!session.authenticated) return guest()
+    const { games } = (await (await call('/api/saves', 'GET', session.user.id)).json()) as { games: GameRecord[] }
     const checked = await Promise.all(games.map(verifySave))
+    if (current !== revision) return
     set({ status: 'signed-in', user: session.user, games: Object.fromEntries(checked.map((game) => [game.gameId, game])) })
   } catch {
-    set({ ...account, status: 'offline' })
+    if (current === revision) set({ status: 'offline', user: null, games: {} })
   }
 }
 
 export const signInUrl = (kind: 'google' | 'mock') => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + location.pathname)}`
 
-export async function signOut(): Promise<void> {
-  // Whether or not it got through, what the API says next is what the page shows.
-  await call('/auth/logout', { method: 'POST' }).catch(() => {})
-  await refresh()
+export async function signOut(userId: string): Promise<void> {
+  await call('/auth/logout', 'POST', userId)
+  guest()
 }
 
-export const fetchSave = async (id: GameId) => (await (await call(`/api/saves/${id}`)).json()) as CloudSave
+export async function deleteAccount(userId: string): Promise<void> {
+  await call('/api/account', 'DELETE', userId)
+  guest()
+}
 
-export async function deleteSave(id: GameId): Promise<void> {
-  await call(`/api/saves/${id}`, { method: 'DELETE' })
+export const fetchSave = async (id: GameId) =>
+  (await (await call(`/api/saves/${id}`, 'GET', account.user!.id)).json()) as CloudSave
+
+export async function deleteSave(id: GameId, userId: string): Promise<void> {
+  await call(`/api/saves/${id}`, 'DELETE', userId)
   await refresh()
 }
 

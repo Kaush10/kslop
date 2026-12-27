@@ -17,5 +17,8 @@ database_name = "kslop"
 database_id = "64c19ae0-8c91-4f96-b486-15e902e0a0da"
 migrations_dir = "migrations"
 
+[triggers]
+crons = ["17 * * * *"]
+
 [observability]
 enabled = true

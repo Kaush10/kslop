@@ -30,7 +30,7 @@ describe('progress read from each game’s own save', () => {
   })
 
   it('counts the tracks finished in Wirt Dash', () => {
-    expect(progress('wirt-dash', { best: { 'after-hours': 41.2, freefall: 58 } })).toEqual({ label: '2 of 10 tracks', progress: 0.2 })
+    expect(progress('wirt-dash', { best: { 1: 41.2 }, scores: { 1: 25, 2: 0 } })).toEqual({ label: '2 of 10 tracks', progress: 0.2 })
   })
 
   it('says nothing about a save that has only just begun, or has a shape it does not know', () => {

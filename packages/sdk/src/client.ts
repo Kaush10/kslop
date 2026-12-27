@@ -188,7 +188,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     })
     try {
       const headers = new Headers(init.headers)
-      if (path.startsWith('/api/')) headers.set('X-Kslop-User', state.user!.id)
+      if (path !== '/auth/session') headers.set('X-Kslop-User', state.user!.id)
       const request = send(`${apiBase}${path}`, { credentials: 'include', ...init, headers, signal: controller.signal })
       const response = await Promise.race([request, timeout])
       if (response.status === 401) throw new SignedOut()
@@ -373,9 +373,11 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     // Google refuses to open inside a frame, such as the demo on a project page.
     openSignIn: (returnTo) => window.top!.location.assign(client.signInUrl(returnTo)),
     async signOut() {
+      const userId = state.user?.id
       if (timer) await pushNow()
       let signedOut = false
       await enqueue(async () => {
+        if (!userId || state.user?.id !== userId) return
         try {
           await call('/auth/logout', { method: 'POST' })
         } catch {

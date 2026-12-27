@@ -21,13 +21,28 @@ export function readDeviceSave(game: Game): DeviceSave | null {
   }
 }
 
+// Wirt Dash syncs records in a fixed order. Settings and ghosts belong to the device.
+function wirtRecords(save: Record<string, unknown>) {
+  const records: Record<string, unknown> = {}
+  for (const key of ['best', 'trials', 'tapes', 'scores', 'splits', 'sections']) {
+    const values = save[key]
+    if (values && typeof values === 'object' && Object.keys(values).length) {
+      records[key] = Object.fromEntries(Object.entries(values).sort(([a], [b]) => Number(a) - Number(b)))
+    }
+  }
+  if (typeof save.legacyTrack === 'number' && save.legacyTrack > 1) records.legacyTrack = save.legacyTrack
+  return JSON.stringify(records)
+}
+
 export async function verifySave(record: GameRecord) {
   const { gameId, save } = record
   const game = GAMES.find((game) => game.id === gameId)
   if (!save || !game) return record
   const device = readDeviceSave(game)
-  if (!device || device.bytes !== save.bytes) return record
-  const etag = await etagOf(save.schemaVersion, device.text).catch(() => null)
+  if (!device) return record
+  if (gameId !== 'wirt-dash' && device.bytes !== save.bytes) return record
+  const text = gameId === 'wirt-dash' ? wirtRecords(JSON.parse(device.text)) : device.text
+  const etag = await etagOf(save.schemaVersion, text).catch(() => null)
   return etag === save.etag ? { ...record, verifiedText: device.text } : record
 }
 

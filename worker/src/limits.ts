@@ -5,6 +5,12 @@ const windows = {
   writes: { limit: 30, duration: 60_000 },
 }
 
+export function deleteExpired(db: D1Database, table: 'oauth_states' | 'sessions' | 'rate_limits', now: number) {
+  return db.prepare(
+    `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at <= ? ORDER BY expires_at LIMIT 16)`,
+  ).bind(now)
+}
+
 export async function rateLimit(db: D1Database, scope: keyof typeof windows, key: string): Promise<Response | null> {
   const { limit, duration } = windows[scope]
   const now = Date.now()
@@ -24,8 +30,7 @@ export async function rateLimit(db: D1Database, scope: keyof typeof windows, key
     return json({ error: 'rate_limited' }, 429, { 'Retry-After': String(Math.ceil((expires - now) / 1000)) })
   }
   if (admitted.hits === 1) {
-    await db.prepare('DELETE FROM rate_limits WHERE rowid IN (SELECT rowid FROM rate_limits WHERE expires_at <= ? LIMIT 16)')
-      .bind(now).run()
+    await deleteExpired(db, 'rate_limits', now).run()
   }
   return null
 }

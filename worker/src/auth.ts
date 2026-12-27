@@ -2,7 +2,7 @@ import type { Session, User } from 'kslop/contract'
 import type { Config } from './config'
 import { randomToken, sha256, sign, unsign } from './crypto'
 import { HttpError, json, readCookie, redirect } from './http'
-import { rateLimit } from './limits'
+import { deleteExpired, rateLimit } from './limits'
 
 const STATE_SECONDS = 10 * 60
 const SESSION_SECONDS = 30 * 24 * 60 * 60
@@ -36,7 +36,7 @@ export async function startGoogle(url: URL, config: Config, ip: string): Promise
   if (limited) return limited
   const [state, verifier, now] = [randomToken(), randomToken(), Date.now()]
   await config.DB.batch([
-    config.DB.prepare('DELETE FROM oauth_states WHERE rowid IN (SELECT rowid FROM oauth_states WHERE expires_at <= ? LIMIT 16)').bind(now),
+    deleteExpired(config.DB, 'oauth_states', now),
     config.DB.prepare('INSERT INTO oauth_states (state, code_verifier, redirect_to, expires_at) VALUES (?, ?, ?, ?)').bind(
       state,
       verifier,
@@ -72,7 +72,10 @@ export async function finishGoogle(request: Request, url: URL, config: Config): 
   const code = url.searchParams.get('code')
   if (!code) return failed(pending.redirect_to, 'cancelled', config)
 
-  const profile = await exchange(code, pending.code_verifier, config)
+  const profile = await exchange(code, pending.code_verifier, config).catch(() => {
+    // Network and JSON errors can include parts of the upstream response.
+    console.error('google_token_exchange_failed')
+  })
   if (!profile) return failed(pending.redirect_to, 'failed', config)
   return signIn(profile, pending.redirect_to, config)
 }
@@ -123,7 +126,7 @@ async function exchange(code: string, verifier: string, config: Config): Promise
     typeof claims.sub !== 'string' ||
     typeof claims.email !== 'string'
   ) {
-    console.error('Google sent an ID token that does not check out')
+    console.error('google_id_token_invalid')
     return undefined
   }
   return {
@@ -157,7 +160,7 @@ async function signIn(profile: Profile, redirectTo: string, config: Config): Pro
 
   const session = randomToken()
   await config.DB.batch([
-    config.DB.prepare('DELETE FROM sessions WHERE rowid IN (SELECT rowid FROM sessions WHERE expires_at <= ? LIMIT 16)').bind(now),
+    deleteExpired(config.DB, 'sessions', now),
     config.DB.prepare('INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)').bind(
       session,
       user!.id,
@@ -195,6 +198,20 @@ export async function getSession(request: Request, config: Config): Promise<Resp
 
 export async function logout(request: Request, config: Config): Promise<Response> {
   const id = await sessionId(request, config)
-  if (id) await config.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(id).run()
+  if (id) {
+    const expected = request.headers.get('X-Kslop-User')
+    const result = await config.DB.prepare('DELETE FROM sessions WHERE id = ?1 AND (?2 IS NULL OR user_id = ?2)').bind(id, expected).run()
+    if (expected !== null && !result.meta.changes) throw new HttpError(401, { error: 'signed_out' })
+  }
   return json({ authenticated: false } satisfies Session, 200, { 'Set-Cookie': cookie(config, 'kslop_session', '', 0) })
+}
+
+export async function deleteAccount(config: Config, userId: string): Promise<Response> {
+  const { DB } = config
+  // Foreign keys cascade to every session, save and play record in the same transaction.
+  await DB.batch([
+    DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
+    DB.prepare('DELETE FROM rate_limits WHERE bucket = ?').bind(`writes:${userId}`),
+  ])
+  return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(config, 'kslop_session', '', 0) } })
 }

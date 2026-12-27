@@ -481,3 +481,21 @@ test('slow startup timeout and temporary 429 recover cleanly once the API answer
   expect(await status(page)).toBe('synced')
   expect(await cloudCoins(page)).toEqual({ coins: 4 })
 })
+
+test('the badge reports a failed sign-out and lets the player retry', async ({ page, isMobile }) => {
+  const name = newName()
+  await open(page, name)
+  await expect.poll(() => status(page)).toBe('synced')
+  await page.route(`${API}/auth/logout`, (route) => route.fulfill({
+    status: 503,
+    headers: { 'Access-Control-Allow-Origin': SITE, 'Access-Control-Allow-Credentials': 'true' },
+  }), { times: 1 })
+  const badge = page.getByRole('button', { name })
+  if (isMobile) await badge.tap()
+  else await badge.click()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('alert')).toContainText('Could not confirm sign-out')
+  await expect(badge).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+})

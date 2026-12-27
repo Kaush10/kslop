@@ -1,6 +1,6 @@
-import { MAX_SAVE_BYTES } from 'kslop/contract'
+import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import { type Account, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
+import { type Account, deleteAccount, deleteSave, refresh, signInResult, signInUrl, signOut } from './account'
 import { type Game, GAMES, art } from './catalog'
 import { Preview } from './Preview'
 import { exportSave, readSave, type Side } from './export'
@@ -12,7 +12,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
   return (
     <main className="saves">
       <h1>Saves</h1>
-      <AccountPanel account={account} />
+      <AccountPanel key={account.user?.id} account={account} />
       <ul className="slots" data-group>
         {GAMES.map((game) => (
           <li key={game.id} style={theme(game)}>
@@ -28,7 +28,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               <strong>{game.name}</strong>
               <Light standing={standings[game.id]} />
             </button>
-            {game === open && <Inspector game={game} account={account} standing={standings[game.id]} />}
+            {game === open && <Inspector key={account.user?.id} game={game} account={account} standing={standings[game.id]} />}
           </li>
         ))}
       </ul>
@@ -53,6 +53,7 @@ const ACCOUNT_TEXT: Record<Exclude<Account['status'], 'signed-in'>, [title: stri
 }
 
 function AccountPanel({ account: { status, user } }: { account: Account }) {
+  const [logoutFailed, setLogoutFailed] = useState(false)
   const [title, detail] = user && status === 'signed-in' ? [user.name, user.email] : ACCOUNT_TEXT[status as 'guest']
   return (
     <section className="account" data-group aria-label="Account">
@@ -60,6 +61,7 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
       <div>
         <h2>{title}</h2>
         <p>{detail}</p>
+        {logoutFailed && <p className="notice" role="alert">Could not confirm sign-out. Try again.</p>}
         {status === 'guest' && signInResult && (
           <p className="notice" role="alert">
             {signInResult === 'cancelled' ? 'You left before finishing. Nothing has changed.' : 'Google sign-in did not finish. Try it again.'}
@@ -80,10 +82,13 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
             )}
           </>
         )}
-        {status === 'signed-in' && (
-          <button className="key" type="button" onClick={() => void signOut()}>
-            Sign out
-          </button>
+        {user && (
+          <>
+            <button className="key" type="button" onClick={() => void signOut(user.id).catch(() => setLogoutFailed(true))}>
+              Sign out
+            </button>
+            <DeleteAccount user={user} />
+          </>
         )}
         {status === 'offline' && (
           <button className="key" type="button" onClick={() => void refresh()}>
@@ -92,6 +97,50 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
         )}
       </div>
     </section>
+  )
+}
+
+function DeleteAccount({ user }: { user: User }) {
+  const confirm = useRef<HTMLDialogElement>(null)
+  const [status, setStatus] = useState<'ready' | 'pending' | 'failed'>('ready')
+  const pending = status === 'pending'
+
+  function remove() {
+    setStatus('pending')
+    void deleteAccount(user.id).catch(() => setStatus('failed'))
+  }
+
+  return (
+    <>
+      <button className="key danger" type="button" onClick={() => confirm.current!.showModal()}>
+        Delete account
+      </button>
+      <dialog
+        ref={confirm}
+        className="confirm"
+        aria-labelledby="delete-account-title"
+        onCancel={(event) => pending && event.preventDefault()}
+        onClose={() => setStatus('ready')}
+      >
+        <h2 id="delete-account-title">Permanent account deletion</h2>
+        <p>
+          Delete the kslop account for {user.email}? This erases your profile, all cloud saves and play stats,
+          and signs you out everywhere. You can’t undo it.
+        </p>
+        <p>Local saves and play history stay in this browser. Your Google account stays intact.</p>
+        {status === 'failed' && (
+          <p className="notice" role="alert">Could not confirm deletion. Refresh to check your account before trying again.</p>
+        )}
+        <div className="keys">
+          <button className="key" type="button" autoFocus disabled={pending} onClick={() => confirm.current!.close()}>
+            Keep account
+          </button>
+          <button className="key danger" type="button" disabled={pending} onClick={remove}>
+            {pending ? 'Deleting…' : 'Permanently delete account'}
+          </button>
+        </div>
+      </dialog>
+    </>
   )
 }
 
@@ -173,27 +222,33 @@ function Inspector({ game, account, standing }: { game: Game; account: Account; 
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
         </button>
       </div>
-      <ConfirmDelete ref={confirm} game={game} side={side} hasOther={side === 'cloud' ? !!device : !!cloud} />
+      <ConfirmDelete key={side} ref={confirm} account={account} game={game} side={side} hasOther={side === 'cloud' ? !!device : !!cloud} />
     </div>
   )
 }
 
-function ConfirmDelete({ ref, game, side, hasOther }: { ref: RefObject<HTMLDialogElement | null>; game: Game; side: Side; hasOther: boolean }) {
+function ConfirmDelete({ ref, account, game, side, hasOther }: {
+  ref: RefObject<HTMLDialogElement | null>
+  account: Account
+  game: Game
+  side: Side
+  hasOther: boolean
+}) {
   const [failed, setFailed] = useState(false)
   const consequence = !hasOther
     ? 'This is the only copy, and it cannot be brought back. Export it first if you might want it.'
     : side === 'cloud'
-      ? 'The copy on this device stays, and goes back up the next time you play signed in.'
+      ? 'The copy on this device stays, and goes back up the next time you play signed in. Your account and play stats stay too.'
       : 'The cloud copy stays, and comes back the next time you play signed in.'
 
   async function remove() {
     try {
-      if (side === 'cloud') await deleteSave(game.id)
+      if (side === 'cloud') await deleteSave(game.id, account.user!.id)
       else {
         for (const key of [game.saveKey].flat()) localStorage.removeItem(key)
         await refresh()
       }
-      ref.current!.close()
+      ref.current?.close()
     } catch {
       setFailed(true)
     }
@@ -207,7 +262,7 @@ function ConfirmDelete({ ref, game, side, hasOther }: { ref: RefObject<HTMLDialo
       <p>{consequence}</p>
       {failed && (
         <p className="notice" role="alert">
-          It was not deleted. Check your connection and try again.
+          Could not confirm deletion. Check your connection and try again.
         </p>
       )}
       <div className="keys">

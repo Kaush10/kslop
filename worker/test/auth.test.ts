@@ -1,5 +1,7 @@
+import { createScheduledController } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import worker from '../src/index'
 import { API, Browser, fakeGoogle, freshDatabase, signIn, SITE } from './browser'
 
 beforeEach(freshDatabase)
@@ -123,6 +125,16 @@ describe('a sign-in that does not check out', () => {
     expect(log).toHaveBeenCalledExactlyOnceWith('google_token_exchange_failed', 400)
   })
 
+  it('does not log the reason a token request threw', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('upstream details'))
+    const browser = new Browser()
+    const consent = await start(browser)
+    const response = await browser.visit(`/auth/google/callback?code=abc&state=${consent.get('state')}`)
+    await expectRefused(browser, response, `${SITE}/fuhdev/?signin=failed`)
+    expect(log).toHaveBeenCalledExactlyOnceWith('google_token_exchange_failed')
+  })
+
   it('goes back quietly when the player cancels', async () => {
     const browser = new Browser()
     const consent = await start(browser)
@@ -136,8 +148,10 @@ describe('a sign-in that does not check out', () => {
     ['the past', { exp: 1000 }],
   ])('refuses an ID token from %s', async (_, claims) => {
     const browser = new Browser()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { response } = await signIn(browser, `${SITE}/kslop/`, claims)
     await expectRefused(browser, response, `${SITE}/kslop/?signin=failed`)
+    expect(log).toHaveBeenCalledExactlyOnceWith('google_id_token_invalid')
   })
 })
 
@@ -186,9 +200,48 @@ describe('sessions', () => {
     expect(await session(there)).toMatchObject({ authenticated: true })
   })
 
+  it('bounds expiry cleanup even when no one signs in', async () => {
+    const browser = new Browser()
+    await signIn(browser)
+    const rows = 'WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 17)'
+    await env.DB.batch([
+      env.DB.prepare(`${rows} INSERT INTO sessions SELECT CAST(i AS TEXT), users.id, 1, 0 FROM n, users`),
+      env.DB.prepare(`${rows} INSERT INTO oauth_states SELECT CAST(i AS TEXT), '', '', 1 FROM n`),
+    ])
+    await worker.scheduled(createScheduledController(), env)
+    expect(await count('sessions')).toBe(2)
+    expect(await count('oauth_states')).toBe(1)
+    expect(await session(browser)).toMatchObject({ authenticated: true })
+    await signIn(new Browser())
+    expect(await count('sessions')).toBe(2)
+    expect(await count('oauth_states')).toBe(0)
+  })
+
   it('refuses to run without a signing secret', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     expect((await new Browser({ SESSION_SECRET: '' }).send('/auth/session')).status).toBe(500)
+  })
+})
+
+describe('permanent account deletion', () => {
+  it('requires the session, an allowed origin and the matching account from the confirmation', async () => {
+    const browser = new Browser()
+    await signIn(browser)
+    const method = 'DELETE'
+    const path = '/api/account'
+    const id = await env.DB.prepare('SELECT id FROM users').first<string>('id')
+    const headers = { 'X-Kslop-User': id! }
+    expect((await new Browser().send(path, { method, headers })).status).toBe(401)
+    expect((await browser.send(path, { method, headers, origin: null })).status).toBe(403)
+    expect((await browser.send(path, { method, headers, origin: 'https://evil.example' })).status).toBe(403)
+    expect((await browser.send(path, { method })).status).toBe(401)
+    const stale = { 'X-Kslop-User': 'previous-player' }
+    expect((await browser.send(path, { method, headers: stale })).status).toBe(401)
+    expect((await browser.send('/auth/logout', { method: 'POST', headers: stale })).status).toBe(401)
+    expect(await session(browser)).toMatchObject({ authenticated: true })
+    expect((await browser.send(path, { method, headers })).status).toBe(204)
+    expect(browser.lastSetCookie).toEqual(['__Host-kslop_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure'])
+    expect(await count('users')).toBe(0)
   })
 })
 
