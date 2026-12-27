@@ -3,7 +3,7 @@ import { etagOf } from 'kslop/contract'
 import { describe, expect, it, vi } from 'vitest'
 import { GAMES } from '../src/catalog'
 import { distance } from '../src/focus'
-import { ago, size, standing, verifySave } from '../src/standing'
+import { ago, cloudText, size, standing, verifySave } from '../src/standing'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -87,4 +87,27 @@ it('only says synced while the device save matches the cloud hash', async () => 
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+describe('what each game shares with the cloud', () => {
+  const uploads = (id: GameId, save: Record<string, unknown>) => {
+    const text = JSON.stringify(save)
+    return cloudText(GAMES.find((game) => game.id === id)!, { text, bytes: text.length, progress: null, owner: null })
+  }
+
+  it('leaves NIGHTLINE 90 settings and the ghost of the best run behind', () => {
+    const save = { version: 2, quality: null, native4K: false, camera: 'close', car: 'gt90', volume: 0.8, music: 0.6, metric: false, autoGas: false, track: null, best: { score: 9, replay: { path: [1] } }, career: { credits: 5 } }
+    expect(uploads('nightline-90', save)).toBe('{"version":2,"car":"gt90","best":{"score":9},"career":{"credits":5}}')
+  })
+
+  it('sends only Wirt Dash records, in the order the game does, and nothing before there are any', () => {
+    expect(uploads('wirt-dash', { music: 7, scores: { 2: 5, 1: 3 }, best: { 1: 41 }, trials: {}, legacyTrack: 4 })).toBe(
+      '{"best":{"1":41},"scores":{"1":3,"2":5},"legacyTrack":4}',
+    )
+    expect(uploads('wirt-dash', { music: 7, best: {}, trials: {} })).toBeNull()
+  })
+
+  it('sends every Fuh You Dev Tycoon ride as it is', () => {
+    expect(uploads('fuhdev', { 'fuhdev.ride.v1': { route: 1 }, 'fuhdev.slot': 0 })).toBe('{"fuhdev.ride.v1":{"route":1},"fuhdev.slot":0}')
+  })
 })

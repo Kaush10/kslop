@@ -1,4 +1,4 @@
-import { API_BASE, type CloudSave, type GameId, type GameRecord, type SessionWithSaves, type User } from 'kslop/contract'
+import { API_BASE, type CloudSave, type GameId, type GameRecord, type SaveInfo, type SessionWithSaves, type User } from 'kslop/contract'
 import { useSyncExternalStore } from 'react'
 import { verifySave } from './standing'
 
@@ -27,14 +27,16 @@ function set(next: Account) {
   for (const notify of listeners) notify()
 }
 
-async function call(path: string, method = 'GET', userId?: string): Promise<Response> {
+async function call(path: string, method = 'GET', userId?: string, init: { body?: string; headers?: Record<string, string> } = {}): Promise<Response> {
   const response = await fetch(`${API}${path}`, {
     method,
     credentials: 'include',
     signal: AbortSignal.timeout(10_000),
-    headers: userId ? { 'X-Kslop-User': userId } : {},
+    ...init,
+    headers: { ...init.headers, ...(userId && { 'X-Kslop-User': userId }) },
   })
-  if (!response.ok) throw new Error(`The API answered ${response.status}`)
+  // A 409 is an answer: the cloud save is not the one named.
+  if (!response.ok && response.status !== 409) throw new Error(`The API answered ${response.status}`)
   return response
 }
 
@@ -75,6 +77,15 @@ export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
   const save = (await (await call(`/api/saves/${id}`, 'GET', userId)).json()) as CloudSave
   saveCache.set(`${userId}:${id}:${save.etag}`, save)
   return save
+}
+
+/** Replaces the cloud save named by its etag, or creates the first one. Null when the cloud holds some other save. */
+export async function putSave(id: GameId, userId: string, body: string, replacing?: string): Promise<SaveInfo | null> {
+  const response = await call(`/api/saves/${id}`, 'PUT', userId, {
+    body,
+    headers: { 'Content-Type': 'application/json', ...(replacing && { 'If-Match': `"${replacing}"` }) },
+  })
+  return response.status === 409 ? null : ((await response.json()) as SaveInfo)
 }
 
 export async function deleteSave(id: GameId, userId: string): Promise<void> {
