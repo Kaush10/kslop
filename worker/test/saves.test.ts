@@ -27,7 +27,18 @@ describe('cloud saves', () => {
     const info = await written.json<{ etag: string; updatedAt: number }>()
     const read = await player.send('/api/saves/cyberworlds')
     expect(read.status).toBe(200)
+    expect(read.headers.get('ETag')).toBe(`"${info.etag}"`)
+    expect(read.headers.get('Access-Control-Expose-Headers')).toBe('ETag')
     expect(await read.json()).toEqual({ schemaVersion: 7, payload, etag: info.etag, updatedAt: info.updatedAt, bytes: 93 })
+
+    const unchanged = await player.send('/api/saves/cyberworlds', { headers: { 'If-None-Match': `"${info.etag}"` } })
+    expect(unchanged.status).toBe(304)
+    expect(unchanged.headers.get('ETag')).toBe(`"${info.etag}"`)
+    expect(await unchanged.text()).toBe('')
+
+    const stale = await player.send('/api/saves/cyberworlds', { headers: { 'If-None-Match': '"different"' } })
+    expect(stale.status).toBe(200)
+    expect(await stale.json()).toMatchObject({ etag: info.etag, payload })
   })
 
   it('replaces a save when the etag matches, and the etag moves on', async () => {
@@ -170,11 +181,16 @@ describe('play stats', () => {
   it('lists every game with a save or a session, without the payloads', async () => {
     await put(player, 'fuhdev', { aura: 1 }, undefined, 8)
     await play({ label: '1 of 7 worlds' })
-    expect(await (await player.send('/api/saves')).json()).toEqual({
-      games: [
-        { gameId: 'cyberworlds', save: null, stats: { lastPlayedAt: expect.any(Number), sessions: 1, summary: { label: '1 of 7 worlds' } } },
-        { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: expect.any(Number), etag: expect.any(String), bytes: 10 }, stats: null },
-      ],
+    const expectedGames = [
+      { gameId: 'cyberworlds', save: null, stats: { lastPlayedAt: expect.any(Number), sessions: 1, summary: { label: '1 of 7 worlds' } } },
+      { gameId: 'fuhdev', save: { schemaVersion: 8, updatedAt: expect.any(Number), etag: expect.any(String), bytes: 10 }, stats: null },
+    ]
+    expect(await (await player.send('/api/saves')).json()).toEqual({ games: expectedGames })
+    expect(await (await player.send('/auth/session?include=saves')).json()).toEqual({
+      authenticated: true,
+      user: { id: expect.any(String), name: 'Player One', email: 'player@example.test', avatarUrl: 'https://example.test/a.png' },
+      games: expectedGames,
     })
+    expect(await (await new Browser().send('/auth/session?include=saves')).json()).toEqual({ authenticated: false })
   })
 })

@@ -4,8 +4,16 @@ import { type Page, PAGES } from './src/pages.ts'
 
 const BASE = '/kslop/'
 const SITE = `https://kaushrajesh.com${BASE}`
+const HERO_SIZES = '(max-width: 640px) 600px, max(100vw, 120vh)'
 
-const head = ({ path, title, description, image }: Page) => `
+const heroPreload = (path: string) => {
+  const match = path.match(/^games\/([^/]+)\/$/)
+  if (!match) return ''
+  const id = match[1]
+  return `\n    <link rel="preload" as="image" imagesrcset="${BASE}art/${id}-hero-1200.webp 1200w, ${BASE}art/${id}-hero-2400.webp 2400w" imagesizes="${HERO_SIZES}" fetchpriority="high" />`
+}
+
+const head = ({ path, title, description, image }: Page) => `${heroPreload(path)}
     <title>${title}</title>
     <meta name="description" content="${description}" />
     <link rel="canonical" href="${SITE}${path}" />

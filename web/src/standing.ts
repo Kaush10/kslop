@@ -10,12 +10,14 @@ export interface DeviceSave {
   progress: PlaySummary | null
 }
 
+const encoder = new TextEncoder()
+
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
     const save: unknown = typeof game.saveKey === 'string' ? JSON.parse(localStorage.getItem(game.saveKey) ?? 'null') : keyStorage(game.saveKey).read()
     if (typeof save !== 'object' || save === null) return null
     const text = JSON.stringify(save)
-    return { text, bytes: new TextEncoder().encode(text).length, progress: game.progress(save as Record<string, unknown>) }
+    return { text, bytes: encoder.encode(text).length, progress: game.progress(save as Record<string, unknown>) }
   } catch {
     return null
   }
@@ -43,13 +45,15 @@ export async function verifySave(record: GameRecord) {
   if (gameId !== 'wirt-dash' && device.bytes !== save.bytes) return record
   const text = gameId === 'wirt-dash' ? wirtRecords(JSON.parse(device.text)) : device.text
   const etag = await etagOf(save.schemaVersion, text).catch(() => null)
-  return etag === save.etag ? { ...record, verifiedText: device.text } : record
+  return etag === save.etag ? { ...record, verifiedText: device.text, verifiedCloudText: text } : record
 }
 
 /** Everything the storefront says about where a player stands in one game. */
 export interface Standing {
   device: DeviceSave | null
   cloud: SaveInfo | null
+  /** Compact JSON already verified to hash to `cloud.etag`, when this device holds the same copy. */
+  verifiedCloudText?: string | undefined
   lastPlayedAt: number | null
   progress: PlaySummary | null
   /** The light, and the words beside it. */
@@ -70,7 +74,8 @@ export function standing(game: Game, account: Account): Standing {
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, local?.lastPlayedAt ?? 0, launched) || null
   const progress = record?.stats?.summary ?? local?.summary ?? device?.progress ?? null
   const [light, status] = describe(account, device, cloud, record?.verifiedText)
-  return { device, cloud, lastPlayedAt, progress, light, status }
+  const verifiedCloudText = device && device.text === record?.verifiedText ? record.verifiedCloudText : undefined
+  return { device, cloud, verifiedCloudText, lastPlayedAt, progress, light, status }
 }
 
 function describe(account: Account, device: DeviceSave | null, cloud: SaveInfo | null, verifiedText?: string): [Standing['light'], string] {

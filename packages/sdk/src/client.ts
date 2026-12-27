@@ -1,4 +1,5 @@
 import {
+  API_BASE,
   type CloudSave,
   type ConflictBody,
   etagOf,
@@ -12,7 +13,7 @@ import {
 import { readJson, readNote, type SaveStorage, type SyncNote, write, writeLocalPlay, writeNote } from './storage'
 import { type BadgeOptions, type ConflictDialog, mountAccountBadge, showConflict } from './ui'
 
-export const API_BASE = 'https://kslop-api.kaushrajesh.com'
+export { API_BASE }
 
 /** How long loadSave waits for the cloud before the game starts with what this device has. */
 const LOAD_WAIT = 2500
@@ -111,7 +112,9 @@ export interface KslopClient<Save> {
 
 class SignedOut extends Error {}
 
-const bytesOf = (text: string) => new TextEncoder().encode(text).length
+const NOT_MODIFIED = Symbol('not-modified')
+const encoder = new TextEncoder()
+const bytesOf = (text: string) => encoder.encode(text).length
 
 export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): KslopClient<Save> {
   const { gameId, schemaVersion, apiBase = API_BASE, describeSave, signInPath = '/auth/google/start' } = options
@@ -192,6 +195,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       const request = send(`${apiBase}${path}`, { credentials: 'include', ...init, headers, signal: controller.signal })
       const response = await Promise.race([request, timeout])
       if (response.status === 401) throw new SignedOut()
+      if (response.status === 304) return NOT_MODIFIED as T
       if (!response.ok && !(init.method === 'PUT' && response.status === 409)) throw new Error(`The API answered ${response.status}`)
       if (response.status === 204 || init.method === 'POST') return null as T
       return (await Promise.race([response.json(), timeout])) as T
@@ -289,6 +293,20 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     location.reload()
   }
 
+  async function reconcileUnchanged(known: string): Promise<void> {
+    if (destroyed) return
+    const text = localText()
+    if (text === null || otherAccount()) return refresh()
+    if (text === settled) return set({ status: 'synced' })
+    const local = await etagOf(note().schemaVersion, text)
+    if (destroyed || otherAccount() || localText() !== text) return refresh()
+    if (local === known) {
+      agree(known, text)
+      return set({ status: 'synced' })
+    }
+    return upload(text, known)
+  }
+
   async function refresh() {
     lastTry = performance.now()
     const session = await call<Session>('/auth/session')
@@ -296,13 +314,19 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (state.user?.id !== session.user.id) settled = null
     else if (pending && pending.otherAccount === otherAccount()) return
     set({ user: session.user, status: 'syncing' })
-    await reconcile(await call<CloudSave | null>(`/api/saves/${gameId}`))
+    const known = !otherAccount() && localText() !== null ? base() : null
+    const remote = await call<CloudSave | null | typeof NOT_MODIFIED>(
+      `/api/saves/${gameId}`,
+      known ? { headers: { 'If-None-Match': `"${known}"` } } : undefined,
+    )
+    if (remote === NOT_MODIFIED) return reconcileUnchanged(known!)
+    await reconcile(remote)
   }
 
   function catchUp() {
     clearTimeout(timer)
     timer = undefined
-    return enqueue(refresh)
+    return (firstCatchUp = enqueue(refresh))
   }
 
   function pushNow(): Promise<void> {

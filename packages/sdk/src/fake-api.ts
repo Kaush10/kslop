@@ -38,7 +38,12 @@ export function createFakeApi(user: User) {
         return json(play)
       }
       const stored = saves.get(gameId)
-      if (method === 'GET') return stored ? json(stored) : new Response(null, { status: 204 })
+      if (method === 'GET') {
+        if (!stored) return new Response(null, { status: 204 })
+        const ifNoneMatch = new Headers(init.headers).get('If-None-Match')?.replaceAll('"', '')
+        if (ifNoneMatch === stored.etag) return new Response(null, { status: 304, headers: { ETag: `"${stored.etag}"` } })
+        return Response.json(stored, { status: 200, headers: { ETag: `"${stored.etag}"` } })
+      }
       const etag = await etagOf(body.schemaVersion, JSON.stringify(body.payload))
       const seen = new Headers(init.headers).get('If-Match')?.replaceAll('"', '')
       if (stored && stored.etag !== etag && stored.etag !== seen) return json({ error: 'conflict', server: stored }, 409)

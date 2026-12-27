@@ -1,3 +1,4 @@
+import type { GameId } from 'kslop/contract'
 import { useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { paths } from './router'
@@ -16,17 +17,22 @@ interface Props {
 }
 
 export function Home({ game, onSelect, standings }: Props) {
-  const [firstLoaded, setFirstLoaded] = useState(false)
+  const [mounted, setMounted] = useState<GameId[]>(() => [game.id])
   const touch = useRef({ x: 0, y: 0 })
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
 
-  const step = (by: number) => onSelect(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
+  const preload = (other: Game) => setMounted((seen) => (seen.includes(other.id) ? seen : [...seen, other.id]))
+  const choose = (other: Game) => {
+    preload(other)
+    onSelect(other)
+  }
+  const step = (by: number) => choose(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
 
   return (
     <main className="home" style={theme(game)}>
       <div className="stage">
-        {GAMES.filter((other) => other === game || firstLoaded).map((other) => (
-          <Hero key={other.id} game={other} className={other === game ? 'on' : ''} onLoad={() => setFirstLoaded(true)} />
+        {GAMES.filter((other) => other === game || mounted.includes(other.id)).map((other) => (
+          <Hero key={other.id} game={other} className={other === game ? 'on' : ''} />
         ))}
       </div>
 
@@ -66,7 +72,7 @@ export function Home({ game, onSelect, standings }: Props) {
         </div>
         <div className="ticks" role="group" aria-label="Choose a game">
           {GAMES.map((other) => (
-            <button key={other.id} type="button" aria-label={other.name} aria-current={other === game} onClick={() => onSelect(other)} />
+            <button key={other.id} type="button" aria-label={other.name} aria-current={other === game} onClick={() => choose(other)} />
           ))}
         </div>
       </section>
@@ -81,15 +87,18 @@ export function Home({ game, onSelect, standings }: Props) {
                 to={paths.game(other)}
                 aria-current={other === game}
                 {...(other === game && { 'data-entry': true, 'data-first': true })}
-                onFocus={() => onSelect(other)}
+                onFocus={() => choose(other)}
+                onPointerEnter={({ pointerType }) => {
+                  if (pointerType === 'mouse' && other !== game) preload(other)
+                }}
                 onPointerMove={({ pointerType }) => {
                   clearTimeout(resting.current)
-                  if (pointerType === 'mouse') resting.current = setTimeout(onSelect, REST, other)
+                  if (pointerType === 'mouse' && other !== game) resting.current = setTimeout(choose, REST, other)
                 }}
                 onPointerLeave={() => clearTimeout(resting.current)}
               >
                 <span className="shot">
-                  <img src={art(other.id, 'card')} width={720} height={405} alt="" draggable={false} />
+                  <img src={art(other.id, 'card')} width={720} height={405} alt="" draggable={false} decoding="async" fetchPriority="low" />
                   {(progress || lastPlayedAt) && (
                     <span className="tally">
                       <span>{progress?.label}</span>

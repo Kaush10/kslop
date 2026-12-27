@@ -1486,6 +1486,10 @@ kbd {
     align-items: start;
   }
 
+  .account[data-status='loading'] {
+    min-height: 150px;
+  }
+
   .account .keys {
     grid-column: 1 / -1;
   }

@@ -6,8 +6,13 @@ import type { Standing } from './standing'
 export type Side = 'cloud' | 'device'
 
 /** The save itself as readable JSON, the same shape the game keeps. */
-export async function readSave(game: Game, { device }: Standing, side: Side): Promise<string> {
-  const save: Json = side === 'cloud' ? (await fetchSave(game.id)).payload : JSON.parse(device!.text)
+export async function readSave(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<string> {
+  const save: Json =
+    side === 'cloud'
+      ? verifiedCloudText
+        ? JSON.parse(verifiedCloudText)
+        : (await fetchSave(game.id, cloud?.etag)).payload
+      : JSON.parse(device!.text)
   return JSON.stringify(save, null, 2)
 }
 

@@ -270,7 +270,7 @@ describe('origins', () => {
     const preflight = await new Browser().send('/api/saves/fuhdev', { method: 'OPTIONS' })
     expect(preflight.status).toBe(204)
     expect(preflight.headers.get('Access-Control-Allow-Methods')).toBe('GET, PUT, POST, DELETE')
-    expect(preflight.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type, If-Match, X-Kslop-User')
+    expect(preflight.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type, If-Match, If-None-Match, X-Kslop-User')
     expect((await new Browser().send('/api/saves/fuhdev', { method: 'OPTIONS', origin: 'https://evil.example' })).status).toBe(403)
   })
 })

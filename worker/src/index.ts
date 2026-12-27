@@ -1,4 +1,4 @@
-import { deleteAccount, findUser, finishGoogle, getSession, logout, startGoogle, startMock } from './auth'
+import { deleteAccount, findUserId, finishGoogle, getSession, logout, sessionId, startGoogle, startMock } from './auth'
 import { type Config, type Env, readConfig } from './config'
 import { HttpError, json } from './http'
 import { deleteExpired, rateLimit } from './limits'
@@ -14,7 +14,7 @@ async function route(request: Request, config: Config): Promise<Response> {
     case 'GET /auth/mock/start':
       return startMock(url, config)
     case 'GET /auth/session':
-      return getSession(request, config)
+      return getSession(request, url, config)
     case 'POST /auth/logout':
       return logout(request, config)
   }
@@ -22,27 +22,32 @@ async function route(request: Request, config: Config): Promise<Response> {
   const [, kind, rawId] = url.pathname.match(/^\/api\/(saves|stats)(?:\/([^/]+))?$/) ?? []
   const deletingAccount = request.method === 'DELETE' && url.pathname === '/api/account'
   if (!kind && !deletingAccount) throw new HttpError(404, { error: 'not_found' })
-  const user = await findUser(request, config)
   const expectedUser = request.headers.get('X-Kslop-User')
-  if (!user || ((deletingAccount || expectedUser !== null) && expectedUser !== user.id)) {
+  const { DB } = config
+
+  // Read paths validate the session and fetch save data in a single D1 round-trip.
+  if (kind === 'saves' && request.method === 'GET') {
+    const sid = await sessionId(request, config)
+    if (!sid) throw new HttpError(401, { error: 'signed_out' })
+    if (rawId === undefined) return listSaves(DB, sid, expectedUser)
+    return getSave(request, DB, sid, expectedUser, parseGameId(rawId))
+  }
+
+  const userId = await findUserId(request, config)
+  if (!userId || ((deletingAccount || expectedUser !== null) && expectedUser !== userId)) {
     throw new HttpError(401, { error: 'signed_out' })
   }
-  const { DB } = config
-  if (deletingAccount) return (await rateLimit(DB, 'writes', user.id)) ?? deleteAccount(config, user.id)
-  if (rawId === undefined) {
-    if (kind === 'saves' && request.method === 'GET') return listSaves(DB, user.id)
-    throw new HttpError(404, { error: 'not_found' })
-  }
+  if (deletingAccount) return (await rateLimit(DB, 'writes', userId)) ?? deleteAccount(config, userId)
+  if (rawId === undefined) throw new HttpError(404, { error: 'not_found' })
   const gameId = parseGameId(rawId)
-  if (kind === 'saves' && request.method === 'GET') return getSave(DB, user.id, gameId)
   const writes: Record<string, () => Promise<Response>> = {
-    'PUT saves': () => putSave(request, DB, user.id, gameId),
-    'DELETE saves': () => deleteSave(DB, user.id, gameId),
-    'POST stats': () => postStats(request, DB, user.id, gameId),
+    'PUT saves': () => putSave(request, DB, userId, gameId),
+    'DELETE saves': () => deleteSave(DB, userId, gameId),
+    'POST stats': () => postStats(request, DB, userId, gameId),
   }
   const write = writes[`${request.method} ${kind}`]
   if (!write) throw new HttpError(405, { error: 'method_not_allowed' })
-  return (await rateLimit(DB, 'writes', user.id)) ?? write()
+  return (await rateLimit(DB, 'writes', userId)) ?? write()
 }
 
 /** Page loads carry no Origin. A script's does, and has to be ours, and so does every request that changes something. */
@@ -74,9 +79,10 @@ async function respond(request: Request, env: Env): Promise<Response> {
     headers.set('Access-Control-Allow-Origin', origin)
     headers.set('Access-Control-Allow-Credentials', 'true')
     if (response.status === 429) headers.set('Access-Control-Expose-Headers', 'Retry-After')
+    else if (headers.has('ETag')) headers.set('Access-Control-Expose-Headers', 'ETag')
     if (request.method === 'OPTIONS') {
       headers.set('Access-Control-Allow-Methods', 'GET, PUT, POST, DELETE')
-      headers.set('Access-Control-Allow-Headers', 'Content-Type, If-Match, X-Kslop-User')
+      headers.set('Access-Control-Allow-Headers', 'Content-Type, If-Match, If-None-Match, X-Kslop-User')
       headers.set('Access-Control-Max-Age', '7200')
     }
   }
