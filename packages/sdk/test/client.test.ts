@@ -291,6 +291,13 @@ describe('signing out', () => {
     expect(client.state.user).toEqual(player)
   })
 
+  it('does not sign out the player who took over the browser in another tab', async () => {
+    const client = await synced()
+    switchPlayer()
+    expect(await client.signOut()).toBe(false)
+    expect(api.signedIn).toBe(true)
+  })
+
   it('goes back to guest when the session ends elsewhere, without losing the save', async () => {
     const client = await synced()
     api.signedIn = false

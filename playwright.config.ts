@@ -28,9 +28,9 @@ export default defineConfig({
   projects,
   webServer: [
     {
-      // The real Worker on a fresh local database, with the mock sign-in on.
+      // The real Worker on a local test database, with the mock sign-in on.
       command:
-        'rm -rf .wrangler/e2e && npx wrangler d1 migrations apply DB --local --persist-to .wrangler/e2e && npx wrangler dev --port 8787 --persist-to .wrangler/e2e --env-file .dev.vars.example --log-level warn',
+        'npx wrangler d1 migrations apply DB --local --persist-to .wrangler/e2e && npx wrangler dev --port 8787 --persist-to .wrangler/e2e --env-file .dev.vars.example --log-level warn',
       cwd: 'worker',
       url: 'http://localhost:8787/auth/session',
       reuseExistingServer: !process.env.CI,

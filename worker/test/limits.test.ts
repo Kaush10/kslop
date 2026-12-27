@@ -41,7 +41,9 @@ it('shares the write budget across games and sessions of one player, leaving rea
     expect((await play()).status).toBe(200)
   }
   clock.mockReturnValue(652_500)
-  for (const response of [await save(player), await play(), await second.send('/api/saves/fuhdev', { method: 'DELETE' })]) {
+  const { user } = await (await player.send('/auth/session')).json<{ user: { id: string } }>()
+  const remove = () => player.send('/api/account', { method: 'DELETE', headers: { 'X-Kslop-User': user.id } })
+  for (const response of [await save(player), await play(), await second.send('/api/saves/fuhdev', { method: 'DELETE' }), await remove()]) {
     expect(response.status).toBe(429)
     expect(response.headers.get('Retry-After')).toBe('8')
   }
@@ -49,4 +51,6 @@ it('shares the write budget across games and sessions of one player, leaving rea
   expect((await save(other)).status).toBe(200)
   clock.mockReturnValue(660_000)
   expect(await (await play()).json()).toMatchObject({ sessions: 16 })
+  expect((await remove()).status).toBe(204)
+  expect((await other.send('/api/saves/fuhdev')).status).toBe(200)
 })

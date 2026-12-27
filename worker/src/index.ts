@@ -1,7 +1,7 @@
-import { findUser, finishGoogle, getSession, logout, startGoogle, startMock } from './auth'
+import { deleteAccount, findUser, finishGoogle, getSession, logout, startGoogle, startMock } from './auth'
 import { type Config, type Env, readConfig } from './config'
 import { HttpError, json } from './http'
-import { rateLimit } from './limits'
+import { deleteExpired, rateLimit } from './limits'
 import { deleteSave, getSave, listSaves, parseGameId, postStats, putSave } from './saves'
 
 async function route(request: Request, config: Config): Promise<Response> {
@@ -20,11 +20,15 @@ async function route(request: Request, config: Config): Promise<Response> {
   }
 
   const [, kind, rawId] = url.pathname.match(/^\/api\/(saves|stats)(?:\/([^/]+))?$/) ?? []
-  if (!kind) throw new HttpError(404, { error: 'not_found' })
+  const deletingAccount = request.method === 'DELETE' && url.pathname === '/api/account'
+  if (!kind && !deletingAccount) throw new HttpError(404, { error: 'not_found' })
   const user = await findUser(request, config)
   const expectedUser = request.headers.get('X-Kslop-User')
-  if (!user || (expectedUser !== null && expectedUser !== user.id)) throw new HttpError(401, { error: 'signed_out' })
+  if (!user || ((deletingAccount || expectedUser !== null) && expectedUser !== user.id)) {
+    throw new HttpError(401, { error: 'signed_out' })
+  }
   const { DB } = config
+  if (deletingAccount) return (await rateLimit(DB, 'writes', user.id)) ?? deleteAccount(config, user.id)
   if (rawId === undefined) {
     if (kind === 'saves' && request.method === 'GET') return listSaves(DB, user.id)
     throw new HttpError(404, { error: 'not_found' })
@@ -79,4 +83,13 @@ async function respond(request: Request, env: Env): Promise<Response> {
   return response
 }
 
-export default { fetch: respond } satisfies ExportedHandler<Env>
+export default {
+  fetch: respond,
+  async scheduled({ scheduledTime }: ScheduledController, { DB }: Env) {
+    await DB.batch([
+      deleteExpired(DB, 'oauth_states', scheduledTime),
+      deleteExpired(DB, 'sessions', scheduledTime),
+      deleteExpired(DB, 'rate_limits', scheduledTime),
+    ])
+  },
+} satisfies ExportedHandler<Env>

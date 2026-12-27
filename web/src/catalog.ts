@@ -161,7 +161,15 @@ const games: Record<GameId, Omit<Game, 'id' | 'url' | 'name' | 'line'>> = {
       { does: 'Pause', Keyboard: ['Esc'], Touch: 'Pause' },
     ],
     saveKey: 'night-shift.set.3',
-    progress: ({ best }) => outOf(isRecord(best) ? Object.keys(best).length : 0, 10, 'tracks'),
+    progress({ best, scores }) {
+      let cleared = 0
+      for (let id = 1; id <= 10; id++) {
+        const time = isRecord(best) && best[id]
+        const score = isRecord(scores) && scores[id]
+        if ((typeof time === 'number' && time > 0) || (typeof score === 'number' && Number.isSafeInteger(score) && score >= 0)) cleared++
+      }
+      return outOf(cleared, 10, 'tracks')
+    },
   },
 }
 

@@ -25,10 +25,11 @@ export function createFakeApi(user: User) {
       const method = init.method ?? 'GET'
       api.log.push(`${method} ${pathname}`)
       if (!api.online) throw new TypeError('Failed to fetch')
+      const expectedUser = new Headers(init.headers).get('X-Kslop-User')
+      if (expectedUser !== null && expectedUser !== user.id) return json({ error: 'signed_out' }, 401)
       if (pathname === '/auth/logout') api.signedIn = false
       if (pathname.startsWith('/auth/')) return json((api.signedIn ? { authenticated: true, user } : { authenticated: false }) satisfies Session)
-      const expectedUser = new Headers(init.headers).get('X-Kslop-User')
-      if (!api.signedIn || (expectedUser !== null && expectedUser !== user.id)) return json({ error: 'signed_out' }, 401)
+      if (!api.signedIn) return json({ error: 'signed_out' }, 401)
       const [, , kind, gameId] = pathname.split('/') as [string, string, string, string]
       const body = init.body ? JSON.parse(init.body as string) : undefined
       if (kind === 'stats') {

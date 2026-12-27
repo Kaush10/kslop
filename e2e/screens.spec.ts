@@ -4,7 +4,7 @@ import { API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSa
 /** Saves in the shapes the four games really write. */
 const NIGHTLINE = { v: 1, money: 45200, career: { stars: { 'hub-0': 3, 'hub-1': 2, 'loop-0': 3, 'loop-1': 1, 'lsd-0': 3 } }, cars: ['classic', 'coupe'] }
 const CYBERWORLDS = { zenith: { awakened: true, at: 1 }, forge: { awakened: true, at: 2 }, conduit: { awakened: true, at: 3 } }
-const WIRT_DASH = { best: { 'after-hours': 41.2, freefall: 58.03 }, muted: true }
+const WIRT_DASH = { best: { 1: 41.2, 2: 58.03 }, mute: true }
 
 /** The bars that stay put on a real screen would land in the middle of a picture of the whole page. */
 const LOOSE_BARS = '.legend { display: none } @media (max-width: 640px) { .topbar nav { display: none } }'
