@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import type { GameId, Json, KslopClient } from 'kslop'
-import { API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
+import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 /** What NIGHTLINE 90 keeps in one key: the driver's progress, among settings and a ghost that never leave the device. */
 const progress = (stars: number) => ({
@@ -746,4 +746,99 @@ test('with an API that does not report progress yet, the Library goes by the las
   await postStats(page, 'nightline-90', { label: '3 of 48 stars', progress: 3 / 48 })
   await page.goto(STORE)
   await expect(page.locator('.card').filter({ hasText: 'NIGHTLINE 90' })).toContainText('3 of 48 stars')
+})
+
+test('stale Saves tab blocks cross-tab sign-out, upload, and cloud delete after another account takes over', async ({ page }) => {
+  allowConsole(page, /status of 401/)
+  const [first, second, third] = [newName(), newName(), newName()]
+  await signIn(page, first)
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await keep(page, 'cyberworlds.journey', JOURNEY)
+  await open(page, 'cyberworlds')
+  await expect(button(page, 'Upload to cloud')).toBeVisible()
+
+  // Another window signs in as the second player and stores their own save.
+  const switched = await page.request.get(`${API}/auth/mock/start?as=${second}`, { maxRedirects: 0 })
+  expect(switched.status()).toBe(302)
+  const secondSave = { forge: { awakened: true } }
+  await putSave(page, 'cyberworlds', secondSave)
+
+  // Stale sign-out fails with 401 and leaves the second account's session intact.
+  const logout = page.waitForResponse(`${API}/auth/logout`)
+  await button(page, 'Sign out').click()
+  expect((await logout).status()).toBe(401)
+  await expect(page.locator('.account').getByRole('alert')).toContainText('Could not confirm sign-out')
+  expect((await (await page.request.get(`${API}/auth/session`)).json()).user.name).toBe(second)
+
+  // Stale upload fails with 401, leaves the second account's cloud save intact, and refreshes the tab to the active account.
+  await button(page, 'Upload to cloud').click()
+  const upload = page.waitForResponse(`${API}/api/saves/cyberworlds`)
+  await button(page, 'Replace cloud save').click()
+  expect((await upload).status()).toBe(401)
+  await expect(page.getByRole('heading', { name: second })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect((await getSave(page, 'cyberworlds'))!.payload).toEqual(secondSave)
+
+  // Another window takes over as a third player: stale cloud delete fails with 401 and leaves the third player's save intact.
+  const switchedAgain = await page.request.get(`${API}/auth/mock/start?as=${third}`, { maxRedirects: 0 })
+  expect(switchedAgain.status()).toBe(302)
+  const thirdSave = { conduit: { awakened: true } }
+  await putSave(page, 'cyberworlds', thirdSave)
+
+  await button(page, 'Delete cloud save').click()
+  const removal = page.waitForResponse(`${API}/api/saves/cyberworlds`)
+  await button(page, 'Delete save').click()
+  expect((await removal).status()).toBe(401)
+  await expect(page.getByRole('heading', { name: third })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect((await getSave(page, 'cyberworlds'))!.payload).toEqual(thirdSave)
+})
+
+test('selective multi-game bundle import rolls back multi-key saves atomically on quota failure and updates Library', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, 'fuhdev.ride.v1', { route: 1 })
+  await keep(page, 'fuhdev.ride.v1.2', { route: 6 })
+  await keep(page, 'fuhdev.slot', 1)
+  await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
+  await open(page, 'fuhdev')
+  await page.evaluate(() => {
+    for (let size = 1024 * 1024, n = 0; size > 32 * 1024; n++) {
+      try {
+        localStorage.setItem(`filler${n}`, 'x'.repeat(size))
+      } catch {
+        size /= 2
+      }
+    }
+  })
+  const before = await everything(page)
+  await chooseBundle(
+    page,
+    bundleOf({
+      fuhdev: { source: 'cloud', save: { 'fuhdev.ride.v1': { route: 3 }, 'fuhdev.slot': 0 } },
+      cyberworlds: { source: 'cloud', save: JOURNEY },
+      'nightline-90': { source: 'device', save: { ...progress(4), notes: 'x'.repeat(200 * 1024) } },
+    }),
+  )
+  // Uncheck Cyberworlds so only multi-key Fuhdev + oversized Nightline are selected.
+  await pick(page, 'Cyberworlds').click()
+  await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
+  await button(page, 'Import 2 saves').click()
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('alert')).toContainText('nothing has changed')
+  expect(await everything(page)).toEqual(before)
+
+  // Free space and complete the same selective import: multi-key Fuhdev updates, skipped Cyberworlds stays untouched.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key)
+  })
+  await button(page, 'Replace save').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
+  expect(await stored(page, 'fuhdev.ride.v1')).toEqual({ route: 3 })
+  expect(await stored(page, 'fuhdev.ride.v1.2')).toBeNull()
+  expect(await stored(page, 'cyberworlds.journey')).toEqual({ zenith: { awakened: true } })
+
+  const card = await library(page)
+  await expect(card('NIGHTLINE 90')).toContainText('4 of 48 stars')
+  await expect(card('Fuh You Dev Tycoon')).toContainText('Line 4 of 10')
+  await expect(card('Cyberworlds')).toContainText('1 of 7 worlds')
 })

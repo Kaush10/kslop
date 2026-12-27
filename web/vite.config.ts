@@ -45,7 +45,12 @@ const pages = (): Plugin => ({
         if (!name) return []
         const chunk = chunks.find((chunk) => chunk.name === name)
         if (!chunk) throw new Error(`The build has no ${name} chunk`)
-        return [chunk.fileName, ...chunk.imports.filter((file) => !chunks.some(({ fileName, isEntry }) => isEntry && fileName === file))]
+        const extra = path === 'saves/' ? chunks.filter((other) => other.name === 'Preview').map((other) => other.fileName) : []
+        return [
+          chunk.fileName,
+          ...chunk.imports.filter((file) => !chunks.some(({ fileName, isEntry }) => isEntry && fileName === file)),
+          ...extra,
+        ]
       }
       const html = String(index.source).replace(
         '</head>',

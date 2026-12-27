@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseJson } from '../src/contract'
 import { createFakeApi } from '../src/fake-api'
 import { createKslopClient, keyStorage, type KslopClient, type KslopOptions, readLocalPlay } from '../src/kslop'
 
@@ -849,5 +850,17 @@ describe('sync across storage and session changes', () => {
     await client.resolveConflict('cloud')
     expect(onDevice()).toEqual({ level: 6 })
     expect(client.state.status).toBe('guest')
+  })
+})
+
+describe('parseJson boundary', () => {
+  const encode = (text: string) => new TextEncoder().encode(text)
+
+  it('parses normal JSON and valid scientific notation while rejecting non-finite numbers and invalid UTF-8', () => {
+    expect(parseJson(encode('{"score":42,"nested":[1,2,3]}'))).toEqual({ score: 42, nested: [1, 2, 3] })
+    expect(parseJson(encode('{"small":1.5e-5,"big":1e+20}'))).toEqual({ small: 1.5e-5, big: 1e20 })
+    expect(() => parseJson(encode('{"overflow":1e309}'))).toThrow(SyntaxError)
+    expect(() => parseJson(encode(`{"huge":${'9'.repeat(310)}}`))).toThrow(SyntaxError)
+    expect(() => parseJson(new Uint8Array([0xff, 0xfe]))).toThrow(TypeError)
   })
 })

@@ -67,6 +67,9 @@ export interface ConflictBody {
 }
 
 const encoder = new TextEncoder()
+const decoder = new TextDecoder('utf-8', { fatal: true })
+// Only exponents or 309+ digit integers can overflow IEEE-754 doubles to ±Infinity in valid JSON.
+const MAY_OVERFLOW = /\d[eE][+-]?\d|\d{309}/
 
 /**
  * Names a save by its contents: base64url SHA-256 of the schema version, a newline and the compact JSON. The client can
@@ -86,8 +89,10 @@ export const unchangedSince = (header: string | null, etag: string) =>
   header === '*' || !!header?.split(',').some((part) => matchTag(part.trim().replace(/^W\//, '')) === etag)
 
 /** Reject damaged UTF-8 and numbers that JSON.stringify would silently turn into null. */
-export function parseJson(bytes: ArrayBuffer): unknown {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes), (_, field) => {
+export function parseJson(bytes: BufferSource): unknown {
+  const text = decoder.decode(bytes)
+  if (!MAY_OVERFLOW.test(text)) return JSON.parse(text)
+  return JSON.parse(text, (_, field) => {
     if (typeof field === 'number' && !Number.isFinite(field)) throw new SyntaxError()
     return field
   })

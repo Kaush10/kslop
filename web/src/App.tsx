@@ -4,7 +4,6 @@ import { GAMES } from './catalog'
 import { listenForKeys, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves } from './load'
-import { PAGES } from './pages'
 import { back, paths, useRoute } from './router'
 import { allStandings } from './standing'
 import { Support } from './Support'
@@ -48,7 +47,10 @@ export function App() {
 
   const arrived = useRef(false)
   useEffect(() => {
-    document.title = PAGES.find(({ path }) => paths.home + path === location.pathname)?.title ?? 'kslop'
+    document.title =
+      route.view === 'game'
+        ? `${route.game.name} on kslop`
+        : { home: 'kslop', saves: 'Saves on kslop', support: 'Support kslop' }[route.view]
     if (route.view === 'game') setSpotlight(route.game)
     if (arrived.current && usingKeyboard) document.querySelector<HTMLElement>('[data-first]')?.focus({ preventScroll: true })
     arrived.current = true

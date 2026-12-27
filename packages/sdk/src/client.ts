@@ -10,7 +10,7 @@ import {
   type Session,
   type User,
 } from './contract'
-import { noteKey, readJson, readNote, type SaveStorage, type SyncNote, writeLocalPlay, writeNote, writeOrRemember } from './storage'
+import { noteKey, readJson, readNote, readRaw, type SaveStorage, type SyncNote, writeLocalPlay, writeNote, writeOrRemember } from './storage'
 import { type BadgeOptions, type ConflictDialog, mountAccountBadge, showConflict } from './ui'
 
 export { API_BASE }
@@ -114,13 +114,15 @@ class SignedOut extends Error {}
 
 const NOT_MODIFIED = Symbol('not-modified')
 const encoder = new TextEncoder()
-const bytesOf = (text: string) => encoder.encode(text).length
+const NON_ASCII = /[^\x00-\x7f]/
+const bytesOf = (text: string) => (NON_ASCII.test(text) ? encoder.encode(text).length : text.length)
 
 export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): KslopClient<Save> {
   const { gameId, schemaVersion, apiBase = API_BASE, describeSave, signInPath = '/auth/google/start' } = options
   const saveKey = options.localStorageKey ?? `kslop.save.${gameId}`
   const send = options.fetch ?? ((input, init) => fetch(input, init))
   const read = () => (options.storage ? options.storage.read() : (readJson(saveKey) as Save | null))
+  let lastLocal: { raw: string; text: string } | null = null
 
   function persist(next: SyncNote, payload?: Save) {
     if (payload === undefined) return writeNote(saveKey, next)
@@ -128,7 +130,9 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       options.storage.write(payload)
       return writeNote(saveKey, next)
     }
-    writeOrRemember([[saveKey, JSON.stringify(payload)], [noteKey(saveKey), JSON.stringify(next)]])
+    const text = JSON.stringify(payload)
+    lastLocal = { raw: text, text }
+    writeOrRemember([[saveKey, text], [noteKey(saveKey), JSON.stringify(next)]])
   }
 
   let state: KslopState = { user: null, status: 'offline' }
@@ -190,8 +194,15 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
 
   /** This device's save as compact JSON, or null when there is none. */
   function localText(): string | null {
-    const save = read()
-    return save === null ? null : JSON.stringify(save)
+    if (options.storage) {
+      const save = options.storage.read()
+      return save === null ? null : JSON.stringify(save)
+    }
+    const raw = readRaw(saveKey)
+    if (raw === null) return (lastLocal = null)
+    if (lastLocal?.raw === raw) return lastLocal.text
+    const save = readJson(saveKey)
+    return save === null ? (lastLocal = null) : (lastLocal = { raw, text: JSON.stringify(save) }).text
   }
 
   async function call<T = void>(path: string, init: RequestInit = {}): Promise<T> {

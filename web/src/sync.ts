@@ -11,6 +11,7 @@ export type Fields = Record<string, unknown>
 export interface Backup {
   game: Game
   save: Fields
+  text?: string
   bytes: number
   progress: PlaySummary | null
 }
@@ -59,10 +60,11 @@ const ACCEPTS: Record<GameId, (save: Fields) => boolean> = {
 /** The save ready to import, what is wrong with it, or null when it is not this game's. */
 export function check(game: Game, save: unknown): Backup | string | null {
   if (!isRecord(save) || !ACCEPTS[game.id](save)) return null
-  const bytes = bytesOf(JSON.stringify(save))
-  const shared = game.id === 'nightline-90' ? bytesOf(withoutGhost(save)) : bytes
+  const text = JSON.stringify(save)
+  const bytes = bytesOf(text)
+  const shared = game.id === 'nightline-90' && isRecord(save.best) && 'replay' in save.best ? bytesOf(withoutGhost(save)) : bytes
   if (bytes > MAX_FILE_BYTES || shared > MAX_SAVE_BYTES) return tooLarge(`${game.name} save`)
-  return { game, save, bytes, progress: game.progress(save) }
+  return { game, save, text, bytes, progress: game.progress(save) }
 }
 
 /** This game's save in a file made by Export JSON or Export all saves, or what to tell the player is wrong with it. */
@@ -81,8 +83,9 @@ export async function readBackup(game: Game, file: File): Promise<(Backup & { bu
 
 /** Puts a save over the one here. Settings that the new one does not carry stay, and so does the ghost of the same best run. */
 function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
-  const here = JSON.parse(device?.text ?? '{}') as Fields
-  const settings = Object.entries(here).filter(([field]) => game.isSetting?.(field))
+  if (!device || !game.isSetting) return save
+  const here = JSON.parse(device.text) as Fields
+  const settings = Object.entries(here).filter(([field]) => game.isSetting!(field))
   const next = { ...Object.fromEntries(settings), ...save }
   const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
   if (game.id === 'nightline-90' && ours?.replay && theirs && !theirs.replay && typeof ours.score === 'number' && ours.score === theirs.score) {
@@ -92,10 +95,10 @@ function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
 }
 
 /** What to keep under each key for a save and whose it is. Null clears the key. */
-function valuesOf(game: Game, save: Fields, note: SyncNote): [key: string, value: string | null][] {
+function valuesOf(game: Game, save: Fields, note: SyncNote, serialized?: string): [key: string, value: string | null][] {
   const saved: [string, string | null][] =
     typeof game.saveKey === 'string'
-      ? [[game.saveKey, JSON.stringify(save)]]
+      ? [[game.saveKey, serialized ?? JSON.stringify(save)]]
       : game.saveKey.map((key) => [key, key in save ? JSON.stringify(save[key]) : null])
   return [...saved, [noteKey(noteName(game)), JSON.stringify(note)]]
 }
@@ -115,17 +118,23 @@ export async function importBackups(backups: Backup[], user: User | null, standi
   try {
     if (!currentUser(user) || !backups.every(({ game }) => unchanged(game, standings[game.id].device))) return false
     writeDevice(
-      backups.flatMap(({ game, save }) =>
-        valuesOf(game, onto(game, save, standings[game.id].device), {
-          // Signed out, a save stays with whoever this device was keeping one for.
-          userId: user?.id ?? readNote(noteName(game))?.userId ?? null,
-          etag: null,
-          sent: null,
-          deferred: null,
-          savedAt: Date.now(),
-          schemaVersion: game.schemaVersion,
-        }),
-      ),
+      backups.flatMap(({ game, save, text }) => {
+        const next = onto(game, save, standings[game.id].device)
+        return valuesOf(
+          game,
+          next,
+          {
+            // Signed out, a save stays with whoever this device was keeping one for.
+            userId: user?.id ?? readNote(noteName(game))?.userId ?? null,
+            etag: null,
+            sent: null,
+            deferred: null,
+            savedAt: Date.now(),
+            schemaVersion: game.schemaVersion,
+          },
+          next === save ? text : undefined,
+        )
+      }),
     )
     return true
   } finally {

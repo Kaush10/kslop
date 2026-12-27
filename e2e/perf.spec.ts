@@ -15,12 +15,14 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const files = readdirSync(assetsDir)
   const entryJs = files.find((name) => /^index-.*\.js$/.test(name))
   const previewJs = files.find((name) => /^Preview-.*\.js$/.test(name))
+  const bundleJs = files.find((name) => /^BundlePanel-.*\.js$/.test(name))
   const savesJs = files.find((name) => /^Saves-.*\.js$/.test(name))
   const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
   const entryCss = files.find((name) => /^index-.*\.css$/.test(name))
 
   expect(entryJs).toBeTruthy()
   expect(previewJs).toBeTruthy()
+  expect(bundleJs).toBeTruthy()
   expect(savesJs).toBeTruthy()
   expect(gameJs).toBeTruthy()
   expect(entryCss).toBeTruthy()
@@ -41,6 +43,8 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   }
   const page = (path: string) => readFileSync(join(process.cwd(), 'web/dist-e2e', path, 'index.html'), 'utf8')
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
+  expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${previewJs}"`)
+  expect(page('saves')).not.toContain(bundleJs!)
   expect(page('')).not.toContain('modulepreload')
 })
 
@@ -162,4 +166,34 @@ test('SDK uses ETag/304 on unchanged rechecks, picks up remote edits on 200, and
   await expect(page.getByRole('dialog', { name: 'Which save do you want to keep?' })).toBeVisible()
   expect(getResponses.slice(beforeSwitch).at(-1)).toEqual({ status: 204, ifNoneMatch: null })
   expect(await getSave(page, 'wirt-dash')).toBeNull()
+})
+
+test('lazy chunk transitions stay warm across Library, GameView, and Saves while BundlePanel loads on demand', async ({ page }) => {
+  await page.goto(STORE, { waitUntil: 'networkidle' })
+  await expect(page.getByRole('heading', { level: 1, name: 'NIGHTLINE 90' })).toBeVisible()
+
+  const fetched: string[] = []
+  page.on('request', (request) => {
+    if (request.resourceType() === 'script') fetched.push(new URL(request.url()).pathname)
+  })
+
+  // Library -> GameView -> Saves -> Library reuses preloaded chunks without re-fetching them.
+  await page.getByRole('link', { name: 'Details' }).click()
+  await expect(page.getByRole('heading', { name: 'Controls' })).toBeVisible()
+  await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Saves' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
+  expect(fetched.filter((path) => /\/(GameView|Saves|BundlePanel)-/.test(path))).toEqual([])
+
+  // BundlePanel chunk loads on demand only when a bundle file is chosen.
+  await page.getByLabel('File with every save').setInputFiles({
+    name: 'kslop-saves-test.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ saves: { cyberworlds: { source: 'cloud', save: { zenith: { awakened: true } } } } })),
+  })
+  await expect(page.getByRole('region', { name: 'Saves to import' })).toBeVisible()
+  expect(fetched.some((path) => /\/BundlePanel-/.test(path))).toBe(true)
+
+  await page.getByRole('navigation').getByRole('link', { name: 'Library' }).click()
+  await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
 })

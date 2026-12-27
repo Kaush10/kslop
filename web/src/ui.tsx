@@ -1,6 +1,7 @@
 import type { AnchorHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { type Game, art } from './catalog'
-import { navigate } from './router'
+import { load } from './load'
+import { navigate, parse } from './router'
 import { noteLaunch, type Standing } from './standing'
 
 const ICONS = {
@@ -25,11 +26,15 @@ export const theme = ({ accent, shade, focus, tabletFocus = focus }: Game) =>
   ({ '--accent': accent, '--shade': shade, '--focus': focus, '--tablet-focus': tabletFocus }) as CSSProperties
 
 /** A link to another screen of the storefront. */
-export function Link({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+export function Link({ to, onPointerDown, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (
     <a
       {...rest}
       href={to}
+      onPointerDown={(event) => {
+        onPointerDown?.(event)
+        load(parse(new URL(to, location.href)).view)?.catch(() => {})
+      }}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()

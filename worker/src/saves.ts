@@ -1,7 +1,4 @@
 import {
-  type CloudSave,
-  type ConflictBody,
-  etagOf,
   GAME_IDS,
   type GameId,
   type GameRecord,
@@ -14,7 +11,12 @@ import {
   unchangedSince,
 } from 'kslop/contract'
 import { isRecord, PROGRESS } from 'kslop/progress'
+import { base64url } from './crypto'
 import { HttpError, json, readJson } from './http'
+
+const encoder = new TextEncoder()
+// `{"schemaVersion":` (17) + `,"payload":` (11) + `}` (1) minus `\n` (1) in the etag input.
+const COMPACT_ENVELOPE_DELTA = 28
 
 export function parseGameId(raw: string): GameId {
   const id = GAME_IDS.find((known) => known === raw)
@@ -26,23 +28,31 @@ const INFO = 'schema_version AS schemaVersion, updated_at AS updatedAt, etag, OC
 
 type SaveRow = SaveInfo & { payload_json: string }
 
-const toSave = ({ payload_json, ...info }: SaveRow): CloudSave => ({ ...info, payload: JSON.parse(payload_json) })
+const saveJson = ({ schemaVersion, updatedAt, etag, bytes, payload_json }: SaveRow) =>
+  `{"schemaVersion":${schemaVersion},"updatedAt":${updatedAt},"etag":${JSON.stringify(etag)},"bytes":${bytes},"payload":${payload_json}}`
+
+const rawJson = (body: string, status = 200, headers: Record<string, string> = {}) =>
+  new Response(body, { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } })
 
 /**
  * What a listing reads progress from. NIGHTLINE 90 and Wirt Dash saves can be large, so D1 hands over only the fields that
  * count. SQLite refuses JSON nested past 1,000 levels, which must not keep a player from signing in.
  */
 const PROGRESS_SOURCE = `CASE
-  WHEN NOT json_valid(payload_json) THEN NULL
-  WHEN game_id = 'nightline-90' THEN json_object('career', payload_json -> '$.career')
-  WHEN game_id = 'wirt-dash' THEN json_object('best', payload_json -> '$.best', 'scores', payload_json -> '$.scores')
+  WHEN game_id = 'nightline-90' THEN CASE WHEN json_valid(payload_json) THEN json_object('career', json_object('stars', payload_json -> '$.career.stars')) END
+  WHEN game_id = 'wirt-dash' THEN CASE WHEN json_valid(payload_json) THEN json_object('best', payload_json -> '$.best', 'scores', payload_json -> '$.scores') END
   ELSE payload_json END AS progress_source`
 
 type ListedRow = { gameId: GameId; progress_source: string | null } & SaveInfo
 
 /** A payload can be any JSON, and only an object can be a game's save. */
 function toListed({ gameId, progress_source, ...info }: ListedRow): ListedSave {
-  const save: unknown = JSON.parse(progress_source ?? 'null')
+  let save: unknown = null
+  try {
+    save = JSON.parse(progress_source ?? 'null')
+  } catch {
+    // Malformed stored JSON must not keep a player from signing in.
+  }
   return { ...info, progress: isRecord(save) && GAME_IDS.includes(gameId) ? PROGRESS[gameId](save) : null }
 }
 
@@ -127,7 +137,7 @@ export async function getSave(
     return new Response(null, { status: 304, headers: { ETag: etagHeader, 'Cache-Control': 'no-store' } })
   }
   const { userId: _, ...save } = row
-  return json(toSave(save), 200, { ETag: etagHeader })
+  return rawJson(saveJson(save), 200, { ETag: etagHeader })
 }
 
 /**
@@ -141,9 +151,11 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
 
   const payloadJson = JSON.stringify(payload)
   // Short exponents can expand several times over when the SDK serializes the save again.
-  const compact = `{"schemaVersion":${schemaVersion},"payload":${payloadJson}}`
-  if (new TextEncoder().encode(compact).length > MAX_SAVE_BYTES) throw new HttpError(413, { error: 'too_large', limit: MAX_SAVE_BYTES })
-  const etag = await etagOf(schemaVersion as number, payloadJson)
+  const etagInput = encoder.encode(`${schemaVersion}\n${payloadJson}`)
+  if (etagInput.byteLength + COMPACT_ENVELOPE_DELTA > MAX_SAVE_BYTES) {
+    throw new HttpError(413, { error: 'too_large', limit: MAX_SAVE_BYTES })
+  }
+  const etag = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', etagInput)))
   const seen = matchTag(request.headers.get('If-Match'))
   const [, stored] = await db.batch([
     db
@@ -164,7 +176,7 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
       .bind(userId, gameId, etag),
   ])
   const row = stored!.results[0] as SaveRow
-  if (row.etag !== etag) return json({ error: 'conflict', server: toSave(row) } satisfies ConflictBody, 409)
+  if (row.etag !== etag) return rawJson(`{"error":"conflict","server":${saveJson(row)}}`, 409)
   const { payload_json: _, ...info } = row
   return json(info satisfies SaveInfo)
 }
