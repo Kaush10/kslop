@@ -166,15 +166,16 @@ function turnTo(key: string): boolean {
   return true
 }
 
-let playedAt = -Infinity
+let lastPlay: { href: string; at: number } | undefined
 
 /** Plays the game this page is about, or the one that has the focus. */
 function play(): boolean {
   if (document.querySelector('dialog[open]')) return false
-  const link = (document.querySelector('.game') ?? document.activeElement?.closest('.card, .hero'))?.querySelector<HTMLElement>('a.play')
+  const link = (document.querySelector('.game') ?? document.activeElement?.closest('.card, .hero'))?.querySelector<HTMLAnchorElement>('a.play')
   // The page still hears keys until the game opens, and works again if the player stops it from opening.
-  if (!link || performance.now() - playedAt < 1000) return false
-  playedAt = performance.now()
+  const at = performance.now()
+  if (!link || (lastPlay?.href === link.href && at - lastPlay.at < 1000)) return false
+  lastPlay = { href: link.href, at }
   link.click()
   return true
 }

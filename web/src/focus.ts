@@ -49,12 +49,20 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
       void preloadNav()
     }
   }
+  // Input waiting for the navigation code belongs to the control that received it.
+  const discard = () => {
+    queue.length = 0
+  }
   const onPointer = () => {
+    discard()
     usingKeyboard = false
   }
+  addEventListener('focusin', discard)
   addEventListener('keydown', onKey)
   addEventListener('pointerdown', onPointer)
   return () => {
+    discard()
+    removeEventListener('focusin', discard)
     removeEventListener('keydown', onKey)
     removeEventListener('pointerdown', onPointer)
   }

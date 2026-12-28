@@ -1,20 +1,9 @@
 import type { Page } from '@playwright/test'
-import { allowConsole, expect, STORE, test } from './player'
+import { allowConsole, expect, hold, keep, STORE, test } from './player'
 
 const PAGE_FILES = /assets\/(Saves|GameView)-/
 const nav = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name })
 const savesTitle = (page: Page) => page.getByRole('heading', { level: 1, name: 'Saves' })
-
-/** Holds back every file of the pages that load apart, until the function it returns is called. */
-async function hold(page: Page) {
-  let release = () => {}
-  const released = new Promise<void>((resolve) => (release = resolve))
-  await page.route(PAGE_FILES, async (route) => {
-    await released
-    await route.continue()
-  })
-  return release
-}
 
 test('the Library is up before the other pages are fetched, and opening one then needs nothing more', async ({ page }) => {
   await page.addInitScript(() => addEventListener('load', () => performance.mark('loaded')))
@@ -39,7 +28,7 @@ test('the Library is up before the other pages are fetched, and opening one then
 
 test('a page still on its way leaves the last one up, then takes the focus', async ({ page, isMobile }) => {
   test.skip(isMobile, 'needs a keyboard')
-  const release = await hold(page)
+  const release = await hold(page, PAGE_FILES)
   await page.goto(STORE)
   const library = page.getByRole('list', { name: 'Library' })
   await expect(library).toBeVisible()
@@ -60,7 +49,7 @@ test('a page still on its way leaves the last one up, then takes the focus', asy
 })
 
 test('a page still on its way does not replace one chosen since', async ({ page }) => {
-  const release = await hold(page)
+  const release = await hold(page, PAGE_FILES)
   await page.goto(STORE)
   await nav(page, 'Saves').click()
   await nav(page, 'Support').click()
@@ -97,4 +86,26 @@ test('a page opened by its address says so when the rest of it does not come', a
   await page.unrouteAll()
   await page.reload()
   await expect(page.locator('.slots')).toBeVisible()
+})
+
+test('a named save chosen during Back wins the transition and scrolls into view', async ({ page, viewport }) => {
+  await page.setViewportSize({ width: viewport!.width, height: 480 })
+  await page.goto(STORE)
+  await keep(page, { 'night-shift.set.3': { best: { 1: 41 } } })
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('.card').filter({ hasText: 'Wirt Dash' }).getByRole('link').first().click()
+  const manage = page.getByRole('link', { name: 'Manage save' })
+  await expect(manage).toBeVisible()
+  // The address moves first. The old screen still accepts input until its transition runs.
+  await manage.evaluate((link: HTMLAnchorElement) => {
+    addEventListener('popstate', () => link.click(), { once: true })
+    history.back()
+  })
+  await expect(page).toHaveURL(`${STORE}saves/#wirt-dash`)
+  await expect(page.getByRole('tab', { selected: true })).toBeInViewport()
+  await page.goBack()
+  await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveTitle('Saves on kslop')
+  await expect(page.locator('.slot[aria-expanded=true]')).toContainText('Wirt Dash')
 })

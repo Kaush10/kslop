@@ -5,7 +5,7 @@ import { paths } from './router'
 import { ActionIcon, exportSave } from './export'
 import { usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
-import styles from './showcase.css?inline'
+import styles from './game.css?inline'
 import { exact, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme, When } from './ui'
 import { useStrip } from './useStrip'
@@ -18,6 +18,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
   const { about, shots, shotHeight, controls } = DETAILS[game.id]
   return (
     <main className="game" style={theme(game)}>
+      <style>{styles}</style>
       <header className="banner">
         <div className="stage">
           <Hero game={game} className="on" />
@@ -133,7 +134,6 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
 
   return (
     <section className="showcase" aria-label="Screenshots">
-      <style>{styles}</style>
       <div className="reel" ref={reel} tabIndex={-1} onScroll={Large ? undefined : onScroll}>
         <button
           className="enlarge"

@@ -1,4 +1,3 @@
-import { createElement } from 'react'
 import { type Json, MAX_SAVE_BYTES } from 'kslop/contract'
 import { refresh } from './account'
 import { type Game, GAMES } from './catalog'
@@ -12,7 +11,9 @@ const ACTION_ICONS = {
 }
 
 export const ActionIcon = ({ name }: { name: keyof typeof ACTION_ICONS }) =>
-  createElement('svg', { className: 'icon', viewBox: '0 0 20 20', 'aria-hidden': 'true' }, createElement('path', { d: ACTION_ICONS[name] }))
+  <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+    <path d={ACTION_ICONS[name]} />
+  </svg>
 
 export type Side = 'cloud' | 'device'
 
