@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, expectNoSidewaysScroll, getSave, newName, putSave, signIn, SITE, STORE, test } from './player'
+import { API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 const spotlight = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
 const card = (page: Page, name: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: new RegExp(`${name}(?! *$)`) }).first()
@@ -98,6 +98,47 @@ test('PLAY remembers the game for next time', async ({ page }) => {
   await page.goto(STORE)
   await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
   await expect(card(page, 'Wirt Dash')).toContainText('No save yet')
+})
+
+test('the storefront opens on the last game with progress, not one only looked at', async ({ page, isMobile }) => {
+  await page.goto(STORE)
+  await keep(page, {
+    'fuhdev.ride.v1': { route: 6 },
+    'kslop.launched.fuhdev': Date.now() - 3 * 3_600_000,
+    'kslop.launched.wirt-dash': Date.now(),
+  })
+  await page.reload()
+  await expect(spotlight(page, 'Fuh You Dev Tycoon')).toBeVisible()
+  await expect(card(page, 'Fuh You Dev Tycoon')).toHaveAttribute('aria-current', 'true')
+  await expect(card(page, 'Fuh You Dev Tycoon').getByText('Played 3 hours ago').filter({ visible: true })).toHaveCount(1)
+  if (!isMobile) return
+  // Whole names and keys a thumb can hit.
+  for (const name of await page.locator('.shelf strong, .activity strong').all()) {
+    expect(await name.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  }
+  for (const link of await page.locator('.topbar a').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+})
+
+test('progress on another device moves the spotlight when the account arrives, unless PLAY is already in hand', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'wirt-dash', { best: { 1: 41 } })
+  await postStats(page, 'wirt-dash', { label: '1 of 10 tracks', progress: 0.1 })
+  let answer = () => {}
+  await page.route(`${API}/auth/session?*`, async (route) => {
+    await new Promise<void>((resolve) => (answer = resolve))
+    await route.continue()
+  })
+  for (const held of [false, true]) {
+    const asked = page.waitForRequest(`${API}/auth/session?*`)
+    await page.goto(STORE)
+    await asked
+    await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+    if (held) await page.getByRole('region', { name: 'Spotlight' }).getByRole('link', { name: 'Play NIGHTLINE' }).focus()
+    answer()
+    await expect(card(page, 'Wirt Dash')).toContainText('1 of 10 tracks')
+    await expect(spotlight(page, held ? 'NIGHTLINE 90' : 'Wirt Dash')).toBeVisible()
+  }
+  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('Cyberworlds is locked, says why, and links nowhere', async ({ page }) => {
@@ -214,9 +255,9 @@ test('storefront status stays honest across missing, matching, and diverged loca
   await signIn(page, newName())
   await putSave(page, 'nightline-90', cloudSave)
 
-  const expectStanding = async (label: 'In cloud just now' | 'Synced just now') => {
+  const expectStanding = async (label: 'In cloud just now' | 'Synced just now', onCard: string = label) => {
     await page.goto(STORE)
-    await expect(card(page, 'NIGHTLINE 90')).toContainText(label)
+    await expect(card(page, 'NIGHTLINE 90')).toContainText(onCard)
     await page.goto(`${STORE}games/nightline-90/`)
     await expect(page.locator('.playbar').getByText(label)).toBeVisible()
     await page.goto(`${STORE}saves/#nightline-90`)
@@ -230,9 +271,9 @@ test('storefront status stays honest across missing, matching, and diverged loca
   await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(cloudSave))
   await expectStanding('Synced just now')
 
-  // Diverged local save with identical byte length must drop back to In cloud.
+  // Diverged local save with identical byte length must drop back to In cloud, and its card says why the light is amber.
   await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(sameLengthDiverged))
-  await expectStanding('In cloud just now')
+  await expectStanding('In cloud just now', 'Copies differ')
 
   // Restore exact match, then delete local copy from Saves page -> live transition to In cloud.
   await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(cloudSave))

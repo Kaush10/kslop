@@ -144,5 +144,18 @@ export function moveFocus(direction: Direction): boolean {
   return next !== undefined
 }
 
-export const handleNavKey = (key: string): boolean =>
-  key.startsWith('Arrow') ? moveFocus(key as Direction) : !!ENDS[key] && moveToEnd(ENDS[key]!)
+/** Turns the Library to a game. Focus on PLAY or Details stays there, and from anywhere else it goes to the game's card. */
+function turnTo(key: string): boolean {
+  const cards = [...document.querySelectorAll<HTMLElement>('.shelf [aria-current]')]
+  if (!cards.length || document.querySelector('dialog[open]')) return false
+  const by = { PageUp: cards.length - 1, PageDown: 1 }[key]
+  const index = by ? (cards.findIndex((card) => card.ariaCurrent === 'true') + by) % cards.length : Number(key) - 1
+  if (document.activeElement?.closest('.hero .keys')) document.querySelectorAll<HTMLElement>('.ticks button')[index]!.click()
+  else focusOn(cards[index])
+  return true
+}
+
+export function handleNavKey(key: string): boolean {
+  if (key.startsWith('Arrow')) return moveFocus(key as Direction)
+  return ENDS[key] ? moveToEnd(ENDS[key]) : turnTo(key)
+}
