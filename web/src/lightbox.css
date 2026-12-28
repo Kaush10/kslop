@@ -1,0 +1,95 @@
+/* The page behind stays where it was. */
+:root:has(.lightbox[open]) {
+  overflow: hidden;
+}
+
+.lightbox {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: #060708;
+  color: inherit;
+}
+
+.lightbox[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  animation: arrive 0.16s var(--ease);
+}
+
+.lightbox ul {
+  display: flex;
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+
+.lightbox li {
+  container-type: size;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: min(20px, 2.5svh);
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  cursor: zoom-out;
+}
+
+/* As large as fits both ways, whatever the picture's own size. */
+.lightbox img {
+  width: min(100cqw, 100cqh * var(--wide));
+  aspect-ratio: var(--wide);
+  object-fit: contain;
+  cursor: default;
+}
+
+.lightbox .bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px max(var(--gutter), env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+  border-top: 1px solid var(--line);
+  background: var(--obsidian);
+}
+
+/* Room for two lines, so a longer caption never moves the picture. */
+.lightbox p {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  min-height: 2lh;
+}
+
+.lightbox span {
+  margin: 0 12px;
+  color: var(--ash);
+  white-space: nowrap;
+}
+
+.lightbox .key:has(svg) {
+  width: 48px;
+  padding: 0;
+}
+
+@media (max-width: 640px) {
+  .lightbox li {
+    padding: env(safe-area-inset-top) 0 0;
+  }
+
+  .lightbox .bar {
+    flex-wrap: wrap;
+  }
+
+  .lightbox p {
+    flex-basis: 100%;
+  }
+
+  .lightbox span {
+    margin: 0 auto 0 0;
+  }
+}

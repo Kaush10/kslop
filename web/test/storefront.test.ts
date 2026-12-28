@@ -5,6 +5,7 @@ import { GAMES } from '../src/catalog'
 import { cloudText } from '../src/check'
 import { checkSave } from '../src/check-save'
 import { changes } from '../src/Diff'
+import { frameAfter } from '../src/Lightbox'
 import { distance } from '../src/nav'
 import { noteKey } from 'kslop/storage'
 import { ago, readDeviceSave, standing } from '../src/standing'
@@ -57,6 +58,14 @@ describe('arrow keys', () => {
     expect(distance(box(0, 0), box(200, 80), 'ArrowRight')).toBeNull()
     expect(distance(box(0, 0), box(200, 20), 'ArrowRight')).toBe(100)
   })
+})
+
+it('steps through screenshots, round both ends, and leaves other keys alone', () => {
+  const from = (at: number) => Object.fromEntries(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].map((key) => [key, frameAfter(key, at, 4)]))
+  expect(from(0)).toEqual({ ArrowLeft: 3, ArrowRight: 1, PageUp: 3, PageDown: 1, Home: 0, End: 3 })
+  expect(from(3)).toEqual({ ArrowLeft: 2, ArrowRight: 0, PageUp: 2, PageDown: 0, Home: 0, End: 3 })
+  expect(frameAfter('ArrowDown', 1, 4)).toBeUndefined()
+  expect(frameAfter('Enter', 1, 4)).toBeUndefined()
 })
 
 it('words times and sizes for people', () => {

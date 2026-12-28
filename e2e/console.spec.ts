@@ -639,4 +639,34 @@ test.describe('a controller', () => {
     await plug(page, false)
     await expect.poll(() => framesIn(page, 250)).toBe(0)
   })
+
+  test('opens the screenshots with A, turns them with the D-pad and shoulders, and leaves with B', async ({ page }) => {
+    const [LB, RB, LEFT] = [4, 5, 14]
+    await page.goto(`${STORE}games/fuhdev/`, { waitUntil: 'networkidle' })
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const enlarge = page.getByRole('button', { name: /^View full screen/ })
+    const box = page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
+    await page.locator('.playbar .play').focus()
+    // The shoulders mean nothing until the pictures are open.
+    await press(page, RB)
+    await press(page, DOWN)
+    await expect(enlarge).toBeFocused()
+    await expect(enlarge).toHaveAccessibleName('View full screen: Yelling down the aisle of the 22 Illini')
+
+    await press(page, A)
+    await expect(box).toContainText('1 / 4')
+    for (const [button, count] of [[RIGHT, 2], [RB, 3], [RB, 4], [RB, 1], [LB, 4], [LEFT, 3], [A, 4]] as const) {
+      await press(page, button)
+      await expect(box).toContainText(`${count} / 4`)
+    }
+    await press(page, MENU)
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await press(page, B)
+    await expect(box).toHaveCount(0)
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+    await expect(enlarge).toBeFocused()
+    await expect(enlarge).toHaveAccessibleName('View full screen: A hit lands in the fight outside McDonald’s')
+    expect(await page.locator('.reel').evaluate((reel) => getComputedStyle(reel).outlineStyle)).toBe('solid')
+  })
 })

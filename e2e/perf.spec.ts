@@ -18,6 +18,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const bundleJs = files.find((name) => /^BundlePanel-.*\.js$/.test(name))
   const diffJs = files.find((name) => /^Diff-.*\.js$/.test(name))
   const shortcutsJs = files.find((name) => /^Shortcuts-.*\.js$/.test(name))
+  const lightboxJs = files.find((name) => /^Lightbox-.*\.js$/.test(name))
   const savesJs = files.find((name) => /^Saves-.*\.js$/.test(name))
   const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
   const supportJs = files.find((name) => /^Support-.*\.js$/.test(name))
@@ -29,6 +30,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(bundleJs).toBeTruthy()
   expect(diffJs).toBeTruthy()
   expect(shortcutsJs).toBeTruthy()
+  expect(lightboxJs).toBeTruthy()
   expect(savesJs).toBeTruthy()
   expect(gameJs).toBeTruthy()
   expect(supportJs).toBeTruthy()
@@ -42,6 +44,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(gzipSync(readFileSync(join(assetsDir, savesJs!)), { level: 9 }).length).toBeLessThanOrEqual(8 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, diffJs!)), { level: 9 }).length).toBeLessThanOrEqual(2 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, shortcutsJs!)), { level: 9 }).length).toBeLessThanOrEqual(1.5 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, lightboxJs!)), { level: 9 }).length).toBeLessThanOrEqual(1.75 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, bundleJs!)), { level: 9 }).length).toBeLessThanOrEqual(2 * 1024)
   expect(gzipSync(entryCssBuf, { level: 9 }).length).toBeLessThanOrEqual(6 * 1024)
 
@@ -51,6 +54,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
     expect(html).toContain(`${id}-hero-1200.webp 1200w`)
     expect(html).toContain(`fetchpriority="high"`)
     expect(html).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${gameJs}"`)
+    expect(html).not.toContain(lightboxJs!)
   }
   const page = (path: string) => readFileSync(join(process.cwd(), 'web/dist-e2e', path, 'index.html'), 'utf8')
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
@@ -200,7 +204,7 @@ test('lazy chunk transitions stay warm across Library, GameView, and Saves while
   await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Saves' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
-  expect(fetched.filter((path) => /\/(GameView|Saves|BundlePanel|Diff|Shortcuts)-/.test(path))).toEqual([])
+  expect(fetched.filter((path) => /\/(GameView|Saves|BundlePanel|Diff|Shortcuts|Lightbox)-/.test(path))).toEqual([])
 
   // BundlePanel chunk loads on demand only when a bundle file is chosen.
   await page.getByLabel('File with every save').setInputFiles({

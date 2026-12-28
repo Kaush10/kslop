@@ -3,6 +3,8 @@ import { type Game, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
 import { ActionIcon, exact, exportSave } from './export'
+import { usingKeyboard } from './focus'
+import type { Lightbox } from './Lightbox'
 import { ago, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
@@ -86,36 +88,77 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
   )
 }
 
-/** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. */
+/** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. Any of them opens full screen. */
 function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; shotHeight: number }) {
-  const reel = useRef<HTMLUListElement>(null)
+  const reel = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState(0)
+  /** Here only while it is open. */
+  const [Large, setLarge] = useState<typeof Lightbox>()
+  /** The frame that would not open, whose caption says so. */
+  const [failed, setFailed] = useState<number>()
+
+  const frame = () => Math.round(reel.current!.scrollLeft / reel.current!.clientWidth)
+  /** Straight there, which also ends a scroll still under way. */
+  const jump = (index: number) => {
+    setAt(index)
+    reel.current!.scrollTo({ left: index * reel.current!.clientWidth, behavior: 'instant' })
+  }
+
+  /** Safari does not focus a button that is clicked, and rings one that gets the focus any other way. */
+  const focusTrigger = () => trigger.current!.focus({ preventScroll: true, focusVisible: usingKeyboard })
+
+  async function enlarge() {
+    focusTrigger()
+    const loaded = await import('./Lightbox').catch(() => undefined)
+    // Moving on, to another control or another page, supersedes one that was slow to arrive.
+    if (document.activeElement !== trigger.current) return
+    setFailed(loaded ? undefined : frame())
+    if (!loaded) return
+    jump(frame())
+    setLarge(() => loaded.Lightbox)
+  }
 
   return (
     <section className="showcase" aria-label="Screenshots">
-      <ul
-        className="reel"
-        ref={reel}
-        tabIndex={-1}
-        onScroll={({ currentTarget }) => {
-          if (currentTarget.clientWidth) setAt(Math.round(currentTarget.scrollLeft / currentTarget.clientWidth))
-        }}
-      >
-        {shots.map((caption, index) => (
-          <li key={caption}>
-            <img
-              src={art(game.id, String(index + 1))}
-              width={1600}
-              height={shotHeight}
-              alt={caption}
-              loading="lazy"
-              decoding="async"
-              fetchPriority="low"
-            />
-          </li>
-        ))}
-      </ul>
-      <p className="caption">{shots[at]}</p>
+      <div className="reel" ref={reel} tabIndex={-1} onScroll={() => setAt(frame())}>
+        <button
+          className="enlarge"
+          type="button"
+          ref={trigger}
+          aria-haspopup="dialog"
+          aria-label={`View full screen: ${shots[at]}`}
+          onClick={() => void enlarge()}
+        >
+          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5" />
+          </svg>
+        </button>
+        <ul>
+          {shots.map((caption, index) => (
+            <li key={caption}>
+              <img
+                src={art(game.id, String(index + 1))}
+                width={1600}
+                height={shotHeight}
+                alt={caption}
+                loading="lazy"
+                decoding="async"
+                fetchPriority="low"
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="caption">
+        {failed === at ? (
+          <span className="notice" role="alert">
+            Could not open this full screen. Check your connection, then refresh.
+          </span>
+        ) : (
+          shots[at]
+        )}
+      </p>
       <div className="thumbs" data-group>
         {shots.map((caption, index) => {
           const show = () => reel.current!.scrollTo({ left: index * reel.current!.clientWidth })
@@ -143,6 +186,23 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
           )
         })}
       </div>
+      {Large && (
+        <Large
+          game={game}
+          shots={shots}
+          shotHeight={shotHeight}
+          at={at}
+          onStep={jump}
+          onClose={() => {
+            if (!usingKeyboard) {
+              // The browser has given the focus back, and only a new one can go without the ring.
+              trigger.current!.blur()
+              focusTrigger()
+            }
+            setLarge(undefined)
+          }}
+        />
+      )}
     </section>
   )
 }
