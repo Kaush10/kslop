@@ -53,7 +53,7 @@ export const keyStorage = (keys: string[]): SaveStorage<Record<string, Json>> =>
     return used.length ? Object.fromEntries(used) : null
   },
   write(save) {
-    writeOrRemember(keys.map((key) => [key, key in save ? JSON.stringify(save[key]) : null]))
+    writeOrRemember(keys.map((key) => [key, Object.hasOwn(save, key) ? JSON.stringify(save[key]) : null]))
   },
 })
 

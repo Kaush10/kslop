@@ -322,6 +322,31 @@ describe('a conflict', () => {
     expect(client.conflict()!.local.detail).toBe('Level 7')
   })
 
+  it('reopens the choice when the local save changed after the dialog opened', async () => {
+    const client = await conflicted({ onCloudSave() {} })
+    localStorage.setItem(KEY, '{"level":8}')
+    await client.resolveConflict('cloud')
+    expect([onDevice(), inCloud()]).toEqual([{ level: 8 }, { level: 9 }])
+    expect(dialogs()[0]?.shadowRoot?.textContent).toContain('Level 8')
+  })
+
+  it('drops a cloud choice when sign-out queues a session check during the conditional read', async () => {
+    const onCloudSave = vi.fn()
+    const client = await conflicted({ onCloudSave })
+    const send = api.fetch
+    vi.spyOn(api, 'fetch').mockImplementationOnce(async (input, init) => {
+      const reply = await send(input, init)
+      api.signedIn = false
+      dispatchEvent(new Event('focus'))
+      return reply
+    })
+    await client.resolveConflict('cloud')
+    await settle()
+    expect(client.state.status).toBe('guest')
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(onDevice()).toEqual({ level: 6 })
+  })
+
   it('keeps the cloud save and hands it to the game', async () => {
     const onCloudSave = vi.fn()
     const client = await conflicted({ onCloudSave })
@@ -651,6 +676,14 @@ describe('a game with its own storage', () => {
     await api.store('fuhdev', { 'ride.1': { level: 5 } })
     await client.sync()
     expect([1, 2, 3].map((n) => localStorage.getItem(`ride.${n}`))).toEqual(['{"level":5}', null, null])
+  })
+
+  it('clears missing storage keys even when their names are inherited from Object', () => {
+    const storage = keyStorage(['__proto__', 'constructor', 'toString'])
+    storage.write(JSON.parse('{"__proto__":{"level":3},"constructor":1,"toString":2}'))
+    storage.write({ toString: 4 })
+    expect(storage.read()).toEqual({ toString: 4 })
+    expect(localStorage.getItem('constructor')).toBeNull()
   })
 
   it('combines two copies without asking when the game can', async () => {

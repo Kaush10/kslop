@@ -136,7 +136,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   }
 
   let state: KslopState = { user: null, status: 'offline' }
-  let pending: { cloud: CloudSave | null; key: string; otherAccount: boolean; owner: string | null } | null = null
+  let pending: { cloud: CloudSave | null; key: string; otherAccount: boolean; text: string; owner: string | null } | null = null
   /** The text last known to match the cloud, to skip uploads that would change nothing. */
   let settled: { text: string; etag: string; version: number } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -281,7 +281,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     const text = localText()
     if (remote && remote.schemaVersion > schemaVersion) return set({ status: 'newer' })
     if (text === null) return remote ? deliver(remote) : set({ status: 'synced' })
-    if (otherAccount()) return ask(remote, true)
+    if (otherAccount()) return ask(remote, true, text)
     if (!remote) return upload(text, null)
 
     const before = base()
@@ -294,7 +294,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (local === base()) return deliver(remote)
     if (remote.etag === base() || remote.etag === note().sent) return upload(text, remote.etag)
     if (options.combines) return combine(remote)
-    ask(remote, false)
+    ask(remote, false, text)
   }
 
   function combine(remote: CloudSave) {
@@ -302,9 +302,9 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     return upload(localText()!, remote.etag)
   }
 
-  function ask(cloud: CloudSave | null, importing: boolean) {
+  function ask(cloud: CloudSave | null, importing: boolean, text: string) {
     const key = importing ? `${state.user!.id}:${cloud?.etag ?? ''}` : cloud!.etag
-    pending = { cloud, key, otherAccount: importing, owner: note().userId }
+    pending = { cloud, key, text, otherAccount: importing, owner: note().userId }
     set({ status: 'conflict' })
     if (key !== note().deferred && client.conflict()) dialog ??= showConflict(client)
   }
@@ -337,7 +337,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (destroyed || started !== lastCatchUp) return
     if (!session.authenticated) return set({ user: null, status: 'guest' })
     if (state.user?.id !== session.user.id) settled = null
-    else if (pending && pending.owner === note().userId && pending.otherAccount === otherAccount()) return
+    else if (pending && pending.owner === note().userId && pending.text === localText() && pending.otherAccount === otherAccount()) return
     set({ user: session.user, status: 'syncing' })
     const before = base()
     const known = !otherAccount() && localText() !== null && note().schemaVersion <= schemaVersion ? before : null
@@ -477,15 +477,15 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       const shown = pending
       return enqueue(async () => {
         if (!shown || pending !== shown) return
-        if (shown.owner !== note().userId) return refresh()
         const { cloud } = shown
         const text = localText()
-        if (text === null) return
+        if (shown.owner !== note().userId || text === null || (dialog && text !== shown.text)) return refresh()
         if (cloud && (choice === 'cloud' || options.combines)) {
+          const started = lastCatchUp
           const latest = await call<CloudSave | null | typeof NOT_MODIFIED>(`/api/saves/${gameId}`, {
             headers: { 'If-None-Match': `"${cloud.etag}"` },
           })
-          if (destroyed) return
+          if (destroyed || started !== lastCatchUp) return
           if (latest !== NOT_MODIFIED || shown.owner !== note().userId || text !== localText()) {
             set({ status: 'syncing' })
             return refresh()
@@ -503,8 +503,12 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       dialog = undefined
     },
     openConflict() {
-      if (!client.conflict()) return
-      dialog ??= showConflict(client)
+      const text = localText()
+      if (!pending || text === null) return
+      if (!dialog) {
+        pending.text = text
+        dialog = showConflict(client)
+      }
       dialog.focus()
     },
     mountAccountBadge(container, badge) {
