@@ -57,10 +57,13 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
   }
   const apply = () => {
     if (move !== moves) return
-    update?.()
+    if (update) {
+      update()
+      // A link can supersede Back. Let the new page scroll to its own destination as it renders.
+      leaving = false
+      scrollTo(0, 0)
+    }
     route = parse(location)
-    // First, so that a page can bring something into view as it renders.
-    if (update) scrollTo(0, 0)
     flushSync(() => listeners.forEach((notify) => notify()))
     leaving = false
   }
@@ -74,8 +77,8 @@ const entry = () => history.state as { depth: number; from?: [group: string, ind
 /** How many screens deep this tab is, to know whether going back stays on the storefront. */
 const depth = () => entry()?.depth ?? 0
 
-/** Known by their place, as two can lead to the same page and one can lead somewhere else by the time the player is back. */
-const linksIn = (group: string) => [...document.querySelectorAll<HTMLElement>(`[aria-label="${group}"] a`)]
+/** Count only storefront links. A launch key can turn from a button into a link while the player is away. */
+const linksIn = (group: string) => [...document.querySelectorAll<HTMLElement>(`[aria-label="${group}"] a[href^="${BASE}"]`)]
 
 /** The link that led on from this screen the last time it was left, if it is still here. */
 export function lastLink(): HTMLElement | undefined {
@@ -92,7 +95,7 @@ export function navigate(path: string, link?: HTMLElement): void {
   const group = link?.closest('[data-group]')?.ariaLabel
   const from = group && [group, linksIn(group).indexOf(link!)]
   void show(new URL(path, location.href), () => {
-    history.replaceState({ depth: depth(), from }, '')
+    if (!leaving) history.replaceState({ depth: depth(), from }, '')
     history.pushState({ depth: depth() + 1 }, '', path)
   })
 }
@@ -100,6 +103,7 @@ export function navigate(path: string, link?: HTMLElement): void {
 export function back(): void {
   if (leaving) return
   if (depth() > 0) {
+    moves++
     leaving = true
     history.back()
   } else navigate(paths.home)

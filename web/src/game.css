@@ -1,0 +1,254 @@
+@import './showcase.css';
+
+.game {
+  min-height: calc(100svh - var(--legend) - var(--tabs));
+  background: linear-gradient(var(--shade) 380px, color-mix(in oklab, var(--shade) 45%, var(--obsidian)) 900px);
+}
+
+.banner {
+  position: relative;
+  display: grid;
+  align-items: end;
+  height: clamp(300px, 52svh, 620px);
+  padding: 0 var(--gutter) 30px;
+}
+
+.banner .stage::after {
+  background:
+    linear-gradient(to top, var(--shade), transparent 46%),
+    linear-gradient(to right, color-mix(in srgb, var(--shade) 72%, transparent), transparent 52%),
+    var(--behind-menu);
+}
+
+.banner h1 {
+  position: relative;
+  z-index: 1;
+}
+
+.banner .logo {
+  width: min(480px, 100%);
+  height: 170px;
+}
+
+.playbar {
+  display: flex;
+  align-items: center;
+  gap: 20px 36px;
+  padding: 18px var(--gutter);
+  border-block: 1px solid var(--line);
+  background: #ffffff08;
+}
+
+.playbar .play {
+  min-width: 210px;
+  min-height: 60px;
+  font-size: 20px;
+}
+
+/* Every column keeps its width and its second line, so nothing moves when the account arrives. */
+.playbar dl {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.35fr);
+  gap: 16px 20px;
+}
+
+.playbar small {
+  display: block;
+  min-height: 1lh;
+  color: var(--ash);
+  font-size: 14px;
+  font-weight: 450;
+  white-space: normal;
+}
+
+.playbar dd {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.playbar .progress {
+  max-width: 120px;
+  margin-top: 9px;
+}
+
+@media (max-width: 1439px) {
+  .playbar {
+    flex-wrap: wrap;
+  }
+
+  .playbar dl {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .playbar .keys {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 833px) {
+  .playbar dl {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* The big picture on the left. On the right, the words at the top and the thumbnails along its bottom edge. */
+.details {
+  display: grid;
+  grid-template: auto 1fr auto / minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 0 40px;
+  max-width: 1480px;
+  padding: 40px var(--gutter) 56px;
+}
+
+.about {
+  grid-area: 1 / 2;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  max-width: 62ch;
+  color: #cbd1d6;
+}
+
+.lead {
+  color: var(--bone);
+  font-size: 21px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.controls {
+  grid-column: 1 / -1;
+  margin-top: 44px;
+}
+
+.controls h2 {
+  margin-bottom: 14px;
+}
+
+.controls table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.controls th,
+.controls td {
+  width: 25%;
+  height: 48px;
+  padding: 6px 16px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-weight: 450;
+}
+
+.controls thead th {
+  color: var(--ash);
+  font-size: 14px;
+}
+
+.controls tbody th {
+  font-weight: 600;
+}
+
+.controls kbd + kbd {
+  margin-left: 8px;
+}
+
+.controls .none {
+  color: var(--slate);
+}
+
+.segments {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .details {
+    grid-template: none / minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .about {
+    grid-area: auto;
+    margin-top: 36px;
+  }
+}
+
+@media (max-width: 640px) {
+  .banner {
+    height: 50svh;
+    padding-bottom: 22px;
+  }
+
+  .banner .logo {
+    width: min(300px, 100%);
+    height: 130px;
+  }
+
+  .playbar .play,
+  .playbar .keys {
+    flex: 1 0 100%;
+  }
+
+  .playbar .keys {
+    order: 2;
+  }
+
+  .playbar .keys .key {
+    flex: 1;
+    padding: 0 10px;
+  }
+
+  .playbar dl > :nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+
+  .playbar .progress {
+    max-width: none;
+  }
+
+  .details {
+    padding-top: 28px;
+  }
+
+  .segments {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    background: var(--graphite);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .segments button {
+    min-height: 44px;
+    border-radius: 5px;
+    color: var(--ash);
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .segments [aria-pressed='true'] {
+    background: var(--raised);
+    box-shadow: inset 0 1px #ffffff1f;
+    color: var(--bone);
+  }
+
+  .controls thead {
+    display: none;
+  }
+
+  .controls th,
+  .controls td {
+    width: 50%;
+  }
+
+  .controls[data-device='Keyboard'] td:not([data-for='Keyboard']),
+  .controls[data-device='Gamepad'] td:not([data-for='Gamepad']),
+  .controls[data-device='Touch'] td:not([data-for='Touch']) {
+    display: none;
+  }
+}

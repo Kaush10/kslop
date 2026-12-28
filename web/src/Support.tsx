@@ -1,8 +1,10 @@
 import { art, GAMES } from './catalog'
+import styles from './support.css?inline'
 import { theme } from './ui'
 
 export const Support = () => (
   <main className="support">
+    <style>{styles}</style>
     <div className="panels" aria-hidden="true">
       {GAMES.map((game) => (
         <img key={game.id} src={art(game.id, 'hero-1200')} style={theme(game)} alt="" />

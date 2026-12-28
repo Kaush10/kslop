@@ -61,7 +61,7 @@ function poll(now: number) {
 
 function start() {
   // A controller can reconnect before the next poll sees it leave. Ignore its wake press either way.
-  if (!frame) held.clear()
+  held.clear()
   for (const pad of controllers()) for (const key of pressed(pad)) held.set(key, Infinity)
   if (!frame) frame = requestAnimationFrame(poll)
 }

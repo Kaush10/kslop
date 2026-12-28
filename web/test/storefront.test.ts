@@ -220,7 +220,9 @@ describe('which copy of a save is newer', () => {
   })
 
   it('knows its own upload when the answer to it was lost', async () => {
-    expect(await words(here, there, { userId: 'me', etag: await tag(older), sent: await tag(there) })).toBe('Local newer')
+    const next = await stand('{"zenith":{"awakened":true}}', there, { userId: 'me', etag: await tag(older), sent: await tag(there) })
+    expect(next.sync).toBe('Local newer')
+    expect(next.progress?.label).toBe('1 of 7 worlds')
   })
 
   it('makes no claim about a save that never synced, or is someone else’s', async () => {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Page } from '@playwright/test'
 import type { GameId, Json, KslopClient } from 'kslop'
-import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
+import { allowConsole, API, expect, expectNoSidewaysScroll, getSave, hold, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 /** What NIGHTLINE 90 keeps in one key: the driver's progress, among settings and a ghost that never leave the device. */
 const progress = (stars: number) => ({
@@ -33,6 +33,13 @@ const jsonFile = (content: unknown, name = 'backup.json') => ({
   mimeType: 'application/json',
   buffer: Buffer.from(typeof content === 'string' ? content : JSON.stringify(content, null, 2)),
 })
+
+/** Keep interception on across Escape and a second pick. Playwright enables it asynchronously on the first listener. */
+function offerFile(page: Page, contents: unknown) {
+  const file = jsonFile(contents)
+  page.on('filechooser', (chooser) => chooser.setFiles(file))
+}
+
 const choose = (page: Page, save: unknown, name?: string) => page.getByLabel(/ save file$/).setInputFiles(jsonFile(save, name))
 const chooseBundle = (page: Page, bundle: unknown, name = 'kslop-saves-2026-12-25T10-30-00.json') =>
   page.getByLabel('File with every save').setInputFiles(jsonFile(bundle, name))
@@ -349,16 +356,56 @@ test('an export of every save is whole or not at all', async ({ page }) => {
   expect(downloads).toBe(0)
 })
 
+for (const action of ['Import JSON', 'Import bundle']) {
+  test(`the account arriving keeps focus on ${action}`, async ({ page }) => {
+    const player = newName()
+    await signIn(page, player)
+    await page.goto('about:blank')
+    const release = await hold(page, `${API}/auth/session?*`)
+    await page.goto(`${STORE}saves/#nightline-90`)
+    await expect(page.locator('.account')).toHaveAttribute('data-status', 'loading')
+    const single = action === 'Import JSON'
+    offerFile(page, single ? progress(1) : bundleOf({ 'nightline-90': { source: 'device', save: progress(1) } }))
+    await button(page, action).focus()
+    release()
+    await expect(page.getByRole('heading', { name: player })).toBeVisible()
+    await expect(button(page, action)).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(button(page, single ? 'Import save' : 'Import 1 save')).toBeFocused()
+  })
+}
+
+test('an account switch discards the previous player’s import confirmation', async ({ page }) => {
+  await signIn(page, newName())
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  await choose(page, progress(1))
+  await button(page, 'Import save').click()
+  await expect(button(page, 'Keep it')).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await expect(button(page, 'Replace save')).toBeFocused()
+  const next = newName()
+  await page.request.get(`${API}/auth/mock/start?as=${next}`, { maxRedirects: 0 })
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(page.getByRole('heading', { name: next })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(slot(page, 'NIGHTLINE')).toBeFocused()
+  await page.keyboard.press('Enter')
+  expect(await stored(page, 'nightline90')).toEqual(DEVICE)
+})
+
 test('importing works from the keyboard, and Escape backs out one step at a time', async ({ page, isMobile }) => {
   test.skip(isMobile, 'needs a keyboard')
   // Signed in, the preview takes the place of the sync controls.
   await signIn(page, newName())
   await keep(page, 'nightline90', DEVICE)
   await open(page, 'nightline-90')
+  await expect(button(page, 'Upload to cloud')).toBeVisible()
+  offerFile(page, progress(1))
   const pick = async () => {
     await button(page, 'Import JSON').focus()
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
-    await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(progress(1))) })
+    await expect(button(page, 'Import JSON')).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(button(page, 'Import save')).toBeFocused()
   }
   await pick()
@@ -378,6 +425,7 @@ test('importing works from the keyboard, and Escape backs out one step at a time
   await page.keyboard.press('Enter')
   await expect(button(page, 'Keep it')).toBeFocused()
   await page.keyboard.press('ArrowRight')
+  await expect(button(page, 'Replace save')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('status')).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toBeFocused()
@@ -614,11 +662,11 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await page.goto(STORE)
   await keep(page, 'nightline90', DEVICE)
   await open(page, 'nightline-90')
-  const bundle = bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } })
+  offerFile(page, bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } }))
   const pickFile = async () => {
     await button(page, 'Import bundle').focus()
-    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')])
-    await chooser.setFiles(jsonFile(bundle))
+    await expect(button(page, 'Import bundle')).toBeFocused()
+    await page.keyboard.press('Enter')
     await expect(button(page, 'Import 2 saves')).toBeFocused()
   }
   await pickFile()
@@ -648,7 +696,9 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(button(page, 'Import 1 save')).toBeFocused()
   await page.keyboard.press('Enter')
+  await expect(button(page, 'Keep it')).toBeFocused()
   await page.keyboard.press('ArrowRight')
+  await expect(button(page, 'Replace save')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90.')
   await expect(button(page, 'Import bundle')).toBeFocused()

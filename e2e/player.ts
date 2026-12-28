@@ -57,6 +57,17 @@ const EXPECTED = [
   /preloaded using link preload but not used within a few seconds/,
 ]
 
+/** Delays matching requests until the test releases them. */
+export async function hold(page: Page, url: string | RegExp) {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await page.route(url, async (route) => {
+    await gate
+    await route.continue()
+  })
+  return release
+}
+
 /** A name nobody else in the run has, so every test gets its own account. */
 export const newName = () => `player-${crypto.randomUUID().slice(0, 8)}`
 

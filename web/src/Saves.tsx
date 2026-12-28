@@ -37,13 +37,27 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
     void import('./Preview').then(({ Preview }) => setPreview(<Preview />), () => {})
   }, [])
 
-  useEffect(() => {
-    // Signing out and deleting the account take away the key that was pressed.
-    if (usingKeyboard && document.activeElement === document.body) focusOn(list.current!.querySelector<HTMLElement>('[data-first]'))
-  }, [account.user?.id])
+  // Remount actions with their account. Only the initial check can hand focus to an equivalent control.
+  const resume = useRef<string>(undefined)
+  useLayoutEffect(() => {
+    const key = resume.current
+    resume.current = undefined
+    if (document.activeElement !== document.body) return
+    const target = key && document.querySelector<HTMLElement>(`[data-resume="${key}"]:not(:disabled)`)
+    if (target) focusOn(target)
+    else if (usingKeyboard || key) focusOn(list.current!.querySelector<HTMLElement>('[data-first]'))
+  }, [account.status, account.user?.id])
 
   return (
-    <main className="saves">
+    <main
+      className="saves"
+      onFocusCapture={({ target }) => {
+        if (account.status === 'loading') resume.current = target.dataset.resume
+      }}
+      onBlurCapture={() => {
+        resume.current = undefined
+      }}
+    >
       <Header key={`imports-${account.user?.id}`} user={account.user} standings={standings} />
       <AccountPanel key={account.user?.id} account={account} />
       <Activity standings={standings} onSaves />
@@ -57,8 +71,13 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               data-entry={game === open || undefined}
               data-first={game === open || undefined}
               onClick={() => setOpen(game)}
-              // Right goes into the copies beside it, so they have to be this game's by then.
-              onKeyDown={({ key }) => key === 'ArrowRight' && flushSync(() => setOpen(game))}
+              // The copies are beside the slot on a wide screen and below it on a narrow one.
+              onKeyDown={(event) => {
+                if (event.key !== 'ArrowRight' || event.altKey || event.ctrlKey || event.metaKey) return
+                event.preventDefault()
+                flushSync(() => setOpen(game))
+                focusOn(list.current!.querySelector<HTMLElement>('.inspector [data-entry]'))
+              }}
             >
               <img src={art(game.id, 'card')} width={720} height={405} alt="" decoding="async" />
               <strong>{game.name}</strong>
@@ -130,7 +149,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
       <header data-group>
         <h1>Saves</h1>
         <div className="keys">
-          <button className="key" type="button" disabled={!games.length} onClick={() => void download()}>
+          <button className="key" type="button" data-resume="export-all" disabled={!games.length} onClick={() => void download()}>
             <ActionIcon name="export" />
             Export all saves
           </button>
@@ -364,7 +383,7 @@ function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButton
   const file = useRef<HTMLInputElement>(null)
   return (
     <>
-      <button className="key" type="button" ref={keyRef} onClick={() => file.current!.click()}>
+      <button className="key" type="button" ref={keyRef} data-resume={children} onClick={() => file.current!.click()}>
         <ActionIcon name="import" />
         {children}
       </button>
@@ -623,7 +642,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   return (
     <div className="inspector" data-group>
       <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
-        <button type="button" role="tab" aria-selected={side === 'cloud'} {...stop(side === 'cloud')} onClick={() => setPicked('cloud')}>
+        <button type="button" role="tab" data-resume="cloud" aria-selected={side === 'cloud'} {...stop(side === 'cloud')} onClick={() => setPicked('cloud')}>
           <span>Cloud</span>
           <strong>
             {cloud ? (
@@ -637,7 +656,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           <Meter bytes={cloud?.bytes ?? 0} />
           <small>{cloud ? `${size(cloud.bytes)} of ${size(MAX_SAVE_BYTES)}, version ${cloud.schemaVersion}` : 'Empty'}</small>
         </button>
-        <button type="button" role="tab" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
+        <button type="button" role="tab" data-resume="device" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
           <span>This device</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
           <Meter bytes={device?.bytes ?? 0} />
@@ -648,6 +667,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         className="json"
         data-empty={!save || undefined}
         role="tabpanel"
+        data-resume="contents"
         aria-label="Save contents"
         tabIndex={0}
         onKeyDown={scrolls}
@@ -697,14 +717,14 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       )}
       <Note notice={notice} />
       <div className="keys">
-        <button className="key" type="button" disabled={!save} onClick={() => void exportSave(game, standing, side)}>
+        <button className="key" type="button" data-resume={`export-${side}`} disabled={!save} onClick={() => void exportSave(game, standing, side)}>
           <ActionIcon name="export" />
           Export JSON
         </button>
         <FileKey keyRef={importKey} label={`${game.name} save file`} onChoose={choose}>
           Import JSON
         </FileKey>
-        <button className="key danger" type="button" disabled={!save} onClick={remove}>
+        <button className="key danger" type="button" data-resume={`delete-${side}`} disabled={!save} onClick={remove}>
           <ActionIcon name="delete" />
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
         </button>

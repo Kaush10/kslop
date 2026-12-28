@@ -145,10 +145,12 @@ export function standing(game: Game, account: Account): Standing {
   const cloud = record?.save ?? null
   const local = readCachedPlay(game.id)
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, localTime(local?.lastPlayedAt ?? 0), readLaunch(game.id)) || null
-  const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(cloud, record!.stats ?? local) : (device?.progress ?? null)
   const checked = device === record?.checked?.device ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
   const copies = checked?.copies
+  const progress = cloud && copies !== 'device' && (!device || isBehind(game, account, cloud))
+    ? cloudProgress(cloud, record!.stats ?? local)
+    : (device?.progress ?? null)
   const [light, sync] = freshness(account, device, cloud, copies)
   return {
     device,

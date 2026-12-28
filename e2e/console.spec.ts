@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, signIn, STORE, test } from './player'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, hold, keep, newName, postStats, putSave, signIn, STORE, test } from './player'
 
 const strip = (page: Page) => page.getByRole('region', { name: 'Recent activity' })
 const line = (page: Page, game: string) => strip(page).getByRole('listitem').filter({ hasText: game })
@@ -83,12 +83,7 @@ test.describe('the activity strip', () => {
     await expect(strip(page).getByRole('link', { name: 'Open Saves' })).toHaveAttribute('href', '/kslop/saves/')
     await keep(page, { nightline90: { career: { stars: { 'hub-0': 2 } } } })
 
-    let answer = () => {}
-    const asked = new Promise<void>((resolve) => (answer = resolve))
-    await page.route(`${API}/auth/session?*`, async (route) => {
-      await asked
-      await route.continue()
-    })
+    const answer = await hold(page, `${API}/auth/session?*`)
     await page.reload()
     await expect(line(page, 'NIGHTLINE 90')).toContainText('Checking')
     const before = await strip(page).boundingBox()
@@ -171,12 +166,7 @@ test.describe('the activity strip', () => {
     })
 
     for (const url of [STORE, `${STORE}saves/`]) {
-      let release = () => {}
-      const gate = new Promise<void>((resolve) => (release = resolve))
-      await page.route(`${API}/auth/session?*`, async (route) => {
-        await gate
-        await route.continue()
-      })
+      const release = await hold(page, `${API}/auth/session?*`)
       await page.goto(url)
       await expect(line(page, 'NIGHTLINE 90')).toContainText('Checking')
       await expectNoSidewaysScroll(page)
@@ -223,6 +213,15 @@ test.describe('the activity strip', () => {
     await openSaves(page)
     await expect(line(page, 'Fuh You Dev Tycoon')).toContainText('Played just now')
   })
+})
+
+test('Right enters the selected copy even when the inspector is below the slot', async ({ page }) => {
+  await openSaves(page, '#nightline-90')
+  const wirt = slot(page, 'Wirt Dash')
+  await wirt.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(wirt).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('tab', { selected: true })).toBeFocused()
 })
 
 test.describe('the keyboard', () => {
@@ -326,6 +325,22 @@ test.describe('the keyboard', () => {
     await openSaves(page, '#wirt-dash')
     await page.keyboard.press('Escape')
     await expect(card(page, 'Wirt Dash')).toBeFocused()
+  })
+
+  test('Back finds Open Saves even when play history arrived on the next page', async ({ page }) => {
+    await signIn(page, newName())
+    await postStats(page, 'fuhdev', { label: 'Line 2 of 10', progress: 0.1 })
+    await page.goto('about:blank')
+    const release = await hold(page, `${API}/auth/session?*`)
+    await page.goto(STORE)
+    const saves = strip(page).getByRole('link', { name: 'Open Saves' })
+    await saves.focus()
+    await page.keyboard.press('Enter')
+    await expect(slot(page, 'NIGHTLINE')).toBeFocused()
+    release()
+    await expect(jump(page, 'Fuh You Dev Tycoon')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(saves).toBeFocused()
   })
 
   test('Escape comes back to the control that was used, and scrolls to it', async ({ page }) => {
@@ -440,6 +455,30 @@ test.describe('the keyboard', () => {
       expect(await started(page)).toEqual(['/fuhdev/'])
     })
   }
+
+  test('a stopped launch does not block a different game', async ({ page }) => {
+    await stopGames(page)
+    await openLibrary(page)
+    await page.keyboard.press('1')
+    await page.keyboard.press('p')
+    await page.keyboard.press('4')
+    await page.keyboard.press('p')
+    expect(await started(page)).toEqual(['/nightline-90/', '/wirt-dash/'])
+  })
+
+  test('a delayed P cannot launch the next card to get focus', async ({ page }) => {
+    await stopGames(page)
+    const release = await hold(page, /\/nav-/)
+    await page.goto(STORE)
+    await card(page, 'NIGHTLINE').focus()
+    await page.keyboard.press('p')
+    await card(page, 'Wirt Dash').focus()
+    release()
+    await page.keyboard.press('3')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await page.keyboard.press('p')
+    expect(await started(page)).toEqual(['/fuhdev/'])
+  })
 
   test('P opens the game', async ({ page }) => {
     await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
@@ -706,12 +745,7 @@ test.describe('the shortcuts sheet', () => {
         await signIn(page, newName())
         await openSaves(page)
       } else await openLibrary(page)
-      let release!: () => void
-      const gate = new Promise<void>((resolve) => { release = resolve })
-      await page.route(/\/Shortcuts-/, async (route) => {
-        await gate
-        await route.continue()
-      })
+      const release = await hold(page, /\/Shortcuts-/)
       const chunk = page.waitForRequest(/\/Shortcuts-/)
       await page.keyboard.press('?')
       const request = await chunk
@@ -849,6 +883,23 @@ test.describe('a controller', () => {
     }
     await press(page, A)
     await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  })
+
+  test('a release seen on return lets the next press through before the next frame', async ({ page }) => {
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await page.keyboard.press('1')
+    await page.evaluate(() => {
+      const { pad } = (window as unknown as Pads).pads
+      pad.buttons[5]!.pressed = true
+      dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      pad.buttons[5]!.pressed = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      pad.buttons[5]!.pressed = true
+    })
+    await twoFrames(page)
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
   })
 
   test('X starts the game in focus once, however long it is held', async ({ page }) => {
