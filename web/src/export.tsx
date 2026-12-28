@@ -48,10 +48,11 @@ function download(name: string, text: string): void {
   URL.revokeObjectURL(url)
 }
 
-export async function exportSave(game: Game, standing: Standing, side: Side = preferred(standing)): Promise<void> {
-  // If the API has gone, the top bar changes to say so.
+/** Whether there was a save to download. If the API has gone, the top bar changes to say so. */
+export async function exportSave(game: Game, standing: Standing, side: Side = preferred(standing)): Promise<boolean> {
   const text = await readSave(game, standing, side).catch(refresh)
   if (text) download(`${game.id}-${side}-save.json`, text)
+  return !!text
 }
 
 export const savedGames = (standings: Standings) => GAMES.filter(({ id }) => standings[id].cloud ?? standings[id].device)

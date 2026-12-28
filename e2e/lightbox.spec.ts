@@ -20,6 +20,12 @@ async function openGame(page: Page) {
   await trigger(page).scrollIntoViewIfNeeded()
 }
 
+/** The middle of the picture in the reel, where a finger or a mouse lands. */
+async function middle(page: Page) {
+  const { x, y, width, height } = (await page.locator('.reel').boundingBox())!
+  return { x: x + width / 2, y: y + height / 2 }
+}
+
 /** The words and the picture on screen agree. */
 async function expectFrame(page: Page, index: number) {
   await expect(box(page).locator('.pips [aria-current="true"]')).toHaveText(String(index + 1))
@@ -30,7 +36,7 @@ async function expectFrame(page: Page, index: number) {
 /** The page is on a frame: its picture fills the reel, and the caption, the thumbnail and the button all name it. */
 async function expectReel(page: Page, index: number) {
   await expect.poll(() => page.locator('.reel').evaluate((reel) => reel.scrollLeft / reel.clientWidth)).toBeCloseTo(index, 1)
-  await expect(page.locator('.caption')).toHaveText(CAPTIONS[index]!)
+  await expect(page.locator('.caption')).toHaveText(`${index + 1} / 4${CAPTIONS[index]}`)
   await expect(thumb(page, index)).toHaveAttribute('aria-current', 'true')
   await expect(trigger(page)).toHaveAccessibleName(`View full screen: ${CAPTIONS[index]}`)
 }
@@ -84,7 +90,8 @@ test('a click or a tap opens the frame on show, and closing leaves the page on t
   await press(thumb(page, 1))
   await expectReel(page, 1)
 
-  await press(trigger(page))
+  const { x, y } = await middle(page)
+  await (isMobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y))
   await expectFrame(page, 1)
   // The ring is for keys, not for a finger or a mouse.
   await expect(step(page, 'Next')).toBeFocused()
@@ -189,8 +196,67 @@ test('a swipe over the reel still moves it, with the button on top', async ({ pa
   })
   await expectReel(page, 1)
   await expect(box(page)).toHaveCount(0)
-  await trigger(page).tap()
+  await page.touchscreen.tap(x + width / 2, y + height / 2)
   await expectFrame(page, 1)
+})
+
+test('a mouse dragged across the picture opens nothing, and a click, a key or a wobble after it still opens', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a mouse')
+  const chunks: string[] = []
+  page.on('request', (request) => CHUNK.test(request.url()) && chunks.push(request.url()))
+  await openGame(page)
+  await thumb(page, 1).click()
+  await expectReel(page, 1)
+  const { x, y } = await middle(page)
+  const drag = async (by: number) => {
+    await page.mouse.move(x + by / 2, y)
+    await page.mouse.down()
+    await page.mouse.move(x - by / 2, y, { steps: 6 })
+    await page.mouse.up()
+    // Long enough for a dialog to have come, had the drag asked for one.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  }
+  const close = async () => {
+    await page.keyboard.press('Escape')
+    await expect(box(page)).toHaveCount(0)
+  }
+
+  await drag(60)
+  expect(chunks).toEqual([])
+  await expect(box(page)).toHaveCount(0)
+  await expectReel(page, 1)
+  await page.mouse.click(x, y)
+  await expectFrame(page, 1)
+  await close()
+
+  await drag(60)
+  await expect(box(page)).toHaveCount(0)
+  await trigger(page).press('Enter')
+  await expectFrame(page, 1)
+  await close()
+
+  // A hand is never quite still.
+  await drag(3)
+  await expectFrame(page, 1)
+  await close()
+  await expectReel(page, 1)
+})
+
+test('the thumbnails stay put from one caption to the next on a phone', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'sets its own sizes')
+  const places: Record<number, number> = {}
+  for (const [width, height] of [[320, 568], [390, 844], [640, 900]] as const) {
+    await page.setViewportSize({ width, height })
+    await openGame(page)
+    const tops = new Set<number>()
+    for (const index of [0, 1, 2, 3]) {
+      await thumb(page, index).click()
+      await expectReel(page, index)
+      tops.add(await page.locator('.thumbs').evaluate((thumbs) => thumbs.getBoundingClientRect().top + scrollY))
+    }
+    places[width] = tops.size
+  }
+  expect(places).toEqual({ 320: 1, 390: 1, 640: 1 })
 })
 
 test('turning the screen keeps the frame, in the lightbox and under it', async ({ page, viewport, isMobile }, info) => {

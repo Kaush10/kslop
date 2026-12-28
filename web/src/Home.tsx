@@ -5,13 +5,16 @@ import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { focusOn, shortcut } from './focus'
 import { paths } from './router'
-import { ago, inBrief, type Standings } from './standing'
+import { ago, inBrief, type Standing, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 /** How far a finger has to travel sideways to change the game. */
 const SWIPE = 48
 /** How long a mouse has to rest on a card. A mouse on its way across the shelf to PLAY changes nothing. */
 const REST = 90
+
+/** A locked game says why, however its save stands. */
+const lightOf = ({ locked }: Game, standing: Standing) => (locked ? { light: 'off' as const, status: locked } : inBrief(standing))
 
 interface Props {
   game: Game
@@ -38,6 +41,7 @@ export function Home({ game, onSelect, standings }: Props) {
     if (!from?.isConnected) focusOn(hero.current!.querySelector<HTMLElement>('[data-entry]'))
   }
   const step = (by: number) => turn(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
+  const { progress, lastPlayedAt } = standings[game.id]
 
   return (
     <main className="home" style={theme(game)} onFocusCapture={cancelHover}>
@@ -77,6 +81,16 @@ export function Home({ game, onSelect, standings }: Props) {
             <Logo game={game} />
           </h1>
           <p>{game.line}</p>
+          <div className="readout">
+            <Light standing={lightOf(game, standings[game.id])} />
+            {!game.locked && progress && (
+              <span>
+                {progress.label}
+                {progress.progress !== undefined && <Progress value={progress.progress} />}
+              </span>
+            )}
+            {!game.locked && lastPlayedAt && <span>Played {ago(lastPlayedAt)}</span>}
+          </div>
         </div>
         <div className="keys">
           <Play game={game} data-entry>
@@ -132,7 +146,7 @@ export function Home({ game, onSelect, standings }: Props) {
                   )}
                 </span>
                 <strong>{other.name}</strong>
-                <Light standing={other.locked ? { light: 'off', status: other.locked } : inBrief(standing)} />
+                <Light standing={lightOf(other, standing)} />
                 {/* A phone has no room for it on the picture. */}
                 {played}
               </Link>

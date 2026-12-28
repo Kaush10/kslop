@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Diff } from '../src/Diff'
-import { allStandings } from '../src/standing'
+import { allStandings, type Standing } from '../src/standing'
 
 const guest = { status: 'guest', user: null, games: {} } as const
 const standings = allStandings(guest)
@@ -22,8 +22,10 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   document.body.replaceChildren()
+  localStorage.clear()
   delete (navigator as Partial<Navigator>).getGamepads
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-pressed]')]
@@ -31,10 +33,10 @@ const pressed = () => buttons().filter(({ ariaPressed }) => ariaPressed === 'tru
 const press = (name: string) => act(async () => buttons().find(({ textContent }) => textContent === name)!.click())
 const withPads = (getGamepads: () => unknown[]) => Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getGamepads })
 
-async function open(at = 0) {
+async function open(at = 0, standing?: Standing) {
   const [{ GameView }, { GAMES }] = await Promise.all([import('../src/GameView'), import('../src/catalog')])
   const game = GAMES[at]!
-  await act(async () => root.render(<GameView key={game.id} game={game} standing={standings[game.id]} />))
+  await act(async () => root.render(<GameView key={game.id} game={game} standing={standing ?? standings[game.id]} />))
 }
 
 it.each([
@@ -58,6 +60,35 @@ it('starts the controls on Keyboard in a browser with no controller support, and
   expect(pressed()).toEqual(['Gamepad'])
 })
 
+const plug = (connected: boolean) => act(async () => {
+  withPads(() => [{ connected }])
+  dispatchEvent(new Event(connected ? 'gamepadconnected' : 'gamepaddisconnected'))
+})
+
+it.each([
+  ['follows a controller in and out', false, undefined, ['Gamepad', 'Keyboard']],
+  ['stays on what the player pressed', false, 'Touch', ['Touch', 'Touch']],
+  ['stays on Touch for a finger', true, undefined, ['Touch', 'Touch']],
+])('%s while the page is open', async (_, touch, choice, seen) => {
+  coarse = touch
+  await open()
+  if (choice) await press(choice)
+  await plug(true)
+  const shown = pressed()
+  await plug(false)
+  expect([...shown, ...pressed()]).toEqual(seen)
+})
+
+it('stops listening for controllers when the page closes', async () => {
+  const listening = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter(([type]) => String(type).startsWith('gamepad'))
+  const added = vi.spyOn(globalThis, 'addEventListener')
+  const removed = vi.spyOn(globalThis, 'removeEventListener')
+  await open()
+  expect(listening(added).map(([type]) => type)).toEqual(['gamepadconnected', 'gamepaddisconnected'])
+  await act(async () => root.render(null))
+  expect(listening(removed)).toEqual(listening(added))
+})
+
 it('still detects a controller when media queries are unavailable', async () => {
   vi.stubGlobal('matchMedia', undefined)
   withPads(() => [{ connected: true }])
@@ -77,6 +108,48 @@ it('leads from each game to the ones either side of it, round both ends', async 
     ['/games/cyberworlds/', '/games/wirt-dash/'],
     ['/games/fuhdev/', '/games/nightline-90/'],
   ])
+})
+
+describe('Export save', () => {
+  const downloads: string[] = []
+  const { createObjectURL, revokeObjectURL } = URL
+  beforeEach(() => {
+    downloads.length = 0
+    URL.createObjectURL = () => 'blob:save'
+    URL.revokeObjectURL = () => {}
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push(this.download)
+    })
+  })
+  afterEach(() => {
+    Object.assign(URL, { createObjectURL, revokeObjectURL })
+  })
+  const exportSave = () => act(async () => [...document.querySelectorAll('button')].find(({ textContent }) => textContent === 'Export save')!.click())
+  const status = () => document.querySelector('.keys [role=status]')!.textContent
+
+  it('says which save it exported', async () => {
+    localStorage.setItem('nightline90', '{"career":{"stars":{"1":3}}}')
+    await open(0, allStandings(guest)['nightline-90'])
+    expect(status()).toBe('')
+    await exportSave()
+    expect(downloads).toEqual(['nightline-90-device-save.json'])
+    expect(status()).toBe('Exported NIGHTLINE\u00a090 (device).')
+  })
+
+  it('says so when the cloud save cannot be fetched, and downloads nothing', async () => {
+    const save = { schemaVersion: 2, updatedAt: Date.now(), etag: 'abc', bytes: 20 }
+    const session = { authenticated: true, user: { id: 'u1', name: 'Ada', email: 'ada@example.com', avatarUrl: null }, games: [{ gameId: 'nightline-90', save, stats: null }] }
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.endsWith('/auth/session?include=saves')) return Response.json(session)
+      throw new TypeError('Failed to fetch')
+    })
+    const [{ refresh, getAccount }, fresh] = await Promise.all([import('../src/account'), import('../src/standing')])
+    await refresh()
+    await open(0, fresh.allStandings(getAccount())['nightline-90'])
+    await exportSave()
+    expect(downloads).toEqual([])
+    expect(status()).toBe('Could not export. Check your connection.')
+  })
 })
 
 const rows = () => [...document.querySelectorAll('tbody tr')].map((row) => [...row.children].map(({ textContent }) => textContent))

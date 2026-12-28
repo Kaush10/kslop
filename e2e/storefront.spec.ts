@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, expect, expectNoSidewaysScroll, getSave, hold, keep, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
+import { agree, API, expect, expectNoSidewaysScroll, getSave, hold, keep, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 const spotlight = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
 const card = (page: Page, name: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: new RegExp(`${name}(?! *$)`) }).first()
@@ -67,7 +67,7 @@ test('a finger swipes the spotlight and opens a game', async ({ page, isMobile, 
   await page.getByRole('link', { name: 'Details' }).tap()
   await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
   await page.getByRole('button', { name: 'A hit lands in the fight' }).tap()
-  await expect(page.locator('.caption')).toHaveText(/^A hit lands/)
+  await expect(page.locator('.caption')).toHaveText(/^4 \/ 4A hit lands/)
   await page.goBack()
   await expect(spotlight(page, 'Fuh You Dev Tycoon')).toBeVisible()
 })
@@ -158,6 +158,90 @@ test('the storefront opens on the last game with progress, not one only looked a
     expect(await name.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
   }
   for (const link of await page.locator('.topbar a').all()) expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+})
+
+test('the Spotlight says where the game on show stands on one line, and nothing moves from game to game', async ({ page, isMobile, viewport }) => {
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', { career: { stars: { 'hub-0': 3, 'hub-1': 2 } } })
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await postStats(page, 'cyberworlds', { label: '1 of 7 worlds', progress: 1 / 7 })
+  await keep(page, { 'fuhdev.ride.v1': { route: 5 }, 'kslop.launched.fuhdev': Date.now() - 3 * 3_600_000 })
+  const readout = page.locator('.readout')
+  const phone = [viewport!, { width: 390, height: 664 }, { width: 320, height: 568 }]
+  const sizes = !isMobile ? [800, 720, 600, 480, 360].map((height) => ({ width: 1280, height })) : viewport!.width > 640 ? [viewport!] : phone
+  for (const size of sizes) {
+    await page.setViewportSize(size)
+    await page.goto(STORE)
+    await expect(page.locator('.me')).toContainText('player-')
+    await page.keyboard.press('1')
+    const places = new Set<string>()
+    for (const [key, name, light, ...says] of [
+      ['1', 'NIGHTLINE 90', 'on', 'Synced just now', '5 of 48 stars'],
+      ['2', 'Cyberworlds', 'off', 'Rebuilding in UE5'],
+      ['3', 'Fuh You Dev Tycoon', 'warn', 'Only on this device', 'Line 6 of 10', 'Played 3 hours ago'],
+      ['4', 'Wirt Dash', 'off', 'No save yet'],
+    ]) {
+      await page.keyboard.press(key!)
+      await expect(spotlight(page, name!)).toBeVisible()
+      await expect(readout.locator(':scope > *')).toHaveText(says)
+      await expect(readout.locator('.light')).toHaveAttribute('data-light', light!)
+      await expect(readout.locator('.progress')).toHaveCount(says.length > 1 ? 1 : 0)
+      const { place, shown, line } = await readout.evaluate((node) => {
+        const box = node.getBoundingClientRect()
+        const at = (selector: string) => Math.round(document.querySelector(selector)!.getBoundingClientRect().top + scrollY)
+        return {
+          place: [Math.round(box.top + scrollY), ...['.hero .play', '.shelf', '.activity'].map(at), document.documentElement.scrollHeight].join(),
+          // The rest has gone to a second line, which is not drawn.
+          shown: [...node.children].filter((item) => item.getBoundingClientRect().top < box.bottom).length,
+          line: box.height,
+        }
+      })
+      places.add(place)
+      expect(line).toBe(21)
+      // A phone has no room for when it was played, and the narrowest none for progress. Both are on the card below.
+      expect(shown).toBe(Math.min(says.length, size.width < 390 ? 1 : size.width <= 640 ? 2 : 3))
+    }
+    expect([...places]).toHaveLength(1)
+    await expectNoSidewaysScroll(page)
+  }
+})
+
+test('the Saves tab counts the saves that need a look, and keeps its size', async ({ page }) => {
+  await signIn(page, newName())
+  const tabs = page.getByRole('navigation').getByRole('link')
+  const saves = tabs.nth(1)
+  const light = page.locator('.topbar .light')
+  const boxes = () => tabs.evaluateAll((links) => links.map((link) => JSON.stringify(link.getBoundingClientRect())))
+  await expect(page.locator('.me')).toContainText('player-')
+  await expect(saves).toHaveAccessibleName('Saves')
+  await expect(light).toHaveCount(0)
+  const before = await boxes()
+
+  await keep(page, { 'fuhdev.ride.v1': { route: 5 } })
+  await page.reload()
+  await expect(saves).toHaveAccessibleName('Saves (1 game needs attention)')
+  await agree(page, 'nightline-90', 'nightline90', { career: { stars: { 'hub-0': 1 } } })
+  await keep(page, { nightline90: { career: { stars: { 'hub-0': 3 } } } })
+  await page.reload()
+  await expect(saves).toHaveAccessibleName('Saves (2 games need attention)')
+  await expect(saves).toHaveText('Saves')
+  await expect(light).toHaveCount(1)
+  expect(await boxes()).toEqual(before)
+  const [dot, tab] = [(await light.boundingBox())!, (await saves.boundingBox())!]
+  expect([dot.width, dot.height]).toEqual([8, 8])
+  expect(dot.x > tab.x && dot.y > tab.y && dot.x + dot.width < tab.x + tab.width && dot.y + dot.height < tab.y + tab.height).toBe(true)
+
+  // It goes as each save is settled.
+  await saves.click()
+  for (const [game, left] of [['Fuh You Dev Tycoon', 'Saves (1 game needs attention)'], ['NIGHTLINE 90', 'Saves']] as const) {
+    const slot = page.locator('.slot').filter({ hasText: game })
+    if ((await slot.getAttribute('aria-expanded')) !== 'true') await slot.click()
+    await page.getByRole('tab', { name: /This device/ }).click()
+    await page.getByRole('button', { name: 'Delete from this device' }).click()
+    await page.getByRole('button', { name: 'Delete save' }).click()
+    await expect(saves).toHaveAccessibleName(left)
+  }
+  await expect(light).toHaveCount(0)
 })
 
 test('progress on another device moves the spotlight when the account arrives, unless PLAY is already in hand', async ({ page }) => {

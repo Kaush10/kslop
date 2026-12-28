@@ -72,6 +72,18 @@
   margin-top: 9px;
 }
 
+.playbar .keys {
+  position: relative;
+}
+
+/* In the space below the keys, so that nothing moves when it comes. */
+.playbar [role='status'] {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  font-size: 14px;
+}
+
 @media (max-width: 1439px) {
   .playbar {
     flex-wrap: wrap;
@@ -238,6 +250,10 @@
     height: 130px;
   }
 
+  .playbar {
+    padding-bottom: 28px;
+  }
+
   .playbar .play,
   .playbar .keys {
     flex: 1 0 100%;
@@ -262,6 +278,11 @@
 
   .details {
     padding-top: 28px;
+  }
+
+  /* Room for two lines, so a longer caption never moves the thumbnails. */
+  .caption {
+    min-height: 2lh;
   }
 
   .segments {
