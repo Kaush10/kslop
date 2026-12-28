@@ -1,7 +1,7 @@
-import type { GameId } from 'kslop/contract'
+import { type GameId, MAX_SAVE_BYTES, parseJson } from 'kslop/contract'
 import { FUHDEV_KEYS, isRecord, isRideSlot, isRoute } from 'kslop/progress'
-import type { Game } from './catalog'
-import { type DeviceSave, parsedDeviceSave, WIRT_RECORDS, wirtRecords } from './standing'
+import { type Game, GAMES } from './catalog'
+import { type DeviceSave, MAX_FILE_BYTES, size, WIRT_RECORDS, wirtRecords } from './standing'
 
 const WIRT_RECORD_SET = new Set<string>(WIRT_RECORDS)
 const NIGHTLINE_SETTINGS = new Set(['quality', 'native4K', 'camera', 'volume', 'music', 'metric', 'autoGas', 'track'])
@@ -45,13 +45,12 @@ export function isSetting(id: GameId, field: string): boolean {
   return id === 'wirt-dash' && field !== 'legacyTrack' && !WIRT_RECORD_SET.has(field)
 }
 
-const fieldsOf = (device: DeviceSave) => parsedDeviceSave(device) ?? (JSON.parse(device.text) as Fields)
 const hasSettings = (id: GameId) => id === 'nightline-90' || id === 'wirt-dash'
 
 /** Puts a save over the one here. Settings that the new one does not carry stay, and so does the ghost of the same best run. */
 export function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
   if (!device || !hasSettings(game.id)) return save
-  const here = fieldsOf(device)
+  const here = device.save
   const settings = Object.entries(here).filter(([field]) => isSetting(game.id, field))
   const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
   const keepReplay =
@@ -72,12 +71,10 @@ export function withoutGhost(save: Fields, text?: string): string {
 }
 
 /** What the game itself would upload from this device, as the same text, or null when there is no progress to send. */
-export function cloudText(game: Game, device: DeviceSave): string | null {
-  const { text } = device
+export function cloudText(game: Game, { text, save }: Pick<DeviceSave, 'text' | 'save'>): string | null {
   if (!hasSettings(game.id)) return text
   const cached = cloudCache.get(game.id)
   if (cached?.text === text) return cached.cloud
-  const save = fieldsOf(device)
   let cloud: string | null
   if (game.id === 'wirt-dash') {
     const records = wirtRecords(save)
@@ -91,4 +88,30 @@ export function cloudText(game: Game, device: DeviceSave): string | null {
   }
   cloudCache.set(game.id, { text, cloud })
   return cloud
+}
+
+export const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
+export const NOT_A_BUNDLE = 'This is not a file from Export all saves. A single game’s save goes in with Import JSON, under that game.'
+
+/** Both pickers understand the same bundle, including older exports without a date. */
+export async function readFile(file: File, single = false) {
+  if (file.size > GAMES.length * MAX_FILE_BYTES) return tooLarge()
+  let json: unknown
+  try {
+    json = parseJson(await file.arrayBuffer())
+  } catch {
+    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
+    return `This file could not be read as JSON. Choose one made with ${single ? 'Export JSON' : 'Export all saves'}.`
+  }
+  if (!isRecord(json) || !isRecord(json.saves)) {
+    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
+    return { json, saves: null, exportedAt: null }
+  }
+  const { saves, exportedAt } = json
+  if (exportedAt === undefined) return { saves, exportedAt: null }
+  // Date.parse alone accepts partial dates and rolls impossible days into the next month.
+  if (typeof exportedAt !== 'string') return NOT_A_BUNDLE
+  const date = new Date(exportedAt)
+  if (date.toJSON() !== exportedAt || date.getTime() < 0) return NOT_A_BUNDLE
+  return { saves, exportedAt: date.getTime() }
 }

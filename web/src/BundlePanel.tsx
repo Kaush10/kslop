@@ -2,9 +2,10 @@ import type { User } from 'kslop/contract'
 import { useMemo, useState } from 'react'
 import { type Game, GAMES, GAMES_BY_ID } from './catalog'
 import type { Side } from './export'
+import { NOT_A_BUNDLE, readFile } from './check'
 import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
 import type { Standings } from './standing'
-import { type Backup, checkEntry, importBackups, NOT_A_BUNDLE, readFile } from './sync'
+import { type Backup, checkEntry, importBackups } from './sync'
 import { Light, When } from './ui'
 
 /** What Export all saves puts in a file. A save that cannot be imported has the reason in its place. */
@@ -116,6 +117,9 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
                 aria-disabled={bad || undefined}
                 onClick={bad ? undefined : () => toggle(game)}
               >
+                <svg width="20" height="20" aria-hidden="true">
+                  {on && <path d="m5 10.5 3.5 3.5L15 6.5" fill="none" stroke="var(--obsidian)" strokeWidth="2.4" />}
+                </svg>
                 <span>
                   <strong>{game.name}</strong>
                   {lights[index] && <Light standing={lights[index]} />}

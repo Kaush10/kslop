@@ -5,22 +5,14 @@
 
 .diff .kinds {
   display: flex;
-  gap: 4px;
   width: fit-content;
   max-width: 100%;
   padding: 3px;
-  border-radius: 8px;
-  background: var(--graphite);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .diff .kinds button {
   min-height: 34px;
   padding: 0 12px;
-  border-radius: 5px;
-  color: var(--ash);
-  font-weight: 600;
-  text-align: center;
 }
 
 .diff .kinds b {
@@ -28,16 +20,8 @@
   font-weight: 450;
 }
 
-.diff .kinds [aria-pressed='true'] {
-  background: var(--raised);
-  box-shadow: inset 0 1px #ffffff1f;
-  color: var(--bone);
-}
-
 .diff table {
-  width: 100%;
   margin: 8px 0;
-  border-collapse: collapse;
   table-layout: fixed;
 }
 
@@ -47,7 +31,6 @@
   border-top: 1px solid var(--line);
   color: var(--bone);
   font-weight: 400;
-  text-align: left;
   vertical-align: top;
 }
 

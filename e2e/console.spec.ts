@@ -797,8 +797,10 @@ test.describe('the shortcuts sheet', () => {
     await page.waitForTimeout(300)
     await page.screenshot({ path: `test-results/screens/shortcuts-${info.project.name}.png`, scale: 'device' })
     if (!info.project.use.isMobile) {
-      await page.setViewportSize({ width: 1440, height: 600 })
-      expect(await sheet(page).evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0)
+      for (const width of [320, 390, 520, 1440]) {
+        await page.setViewportSize({ width, height: 600 })
+        expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
+      }
     }
 
     // The arrows stay inside, and Escape closes the sheet, not the page.
@@ -833,7 +835,8 @@ test.describe('the shortcuts sheet', () => {
 
   test('stays shut over another dialog and while someone is typing', async ({ page }) => {
     await signIn(page, newName())
-    await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+    await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+    await keep(page, { 'cyberworlds.journey': { zenith: { awakened: false } } })
     await openSaves(page, '#cyberworlds')
     await page.getByRole('button', { name: 'Delete cloud save' }).click()
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
@@ -852,7 +855,8 @@ test.describe('the shortcuts sheet', () => {
       const field = page.locator(selector)
       await field.focus()
       await page.keyboard.press('?')
-      if (selector === 'textarea' || selector.startsWith('input')) await expect(field).toHaveValue('?')
+      await page.keyboard.press('c')
+      if (selector === 'textarea' || selector.startsWith('input')) await expect(field).toHaveValue('?c')
       await page.keyboard.press('ArrowLeft')
       await expect(field).toBeFocused()
     }

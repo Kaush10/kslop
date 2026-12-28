@@ -44,15 +44,19 @@ const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode =
 export const shortcut = (event: KeyboardEvent) =>
   !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && !composing(event)
 
-export function listenForKeys(onBack: () => void, onHelp: () => void): () => void {
+export function pageShortcut(event: KeyboardEvent): event is KeyboardEvent & { target: HTMLElement } {
+  const { target } = event
+  return shortcut(event) && target instanceof HTMLElement && !target.isContentEditable && !target.matches('input, textarea, select')
+}
+
+export function listenForKeys(onBack: () => void, onHelp: () => void, signal: AbortSignal) {
   // Ahead of whatever answers the key, which may move the focus.
   const onAnyKey = (event: KeyboardEvent) => {
     if (!composing(event) && !/^(Shift|Control|Alt|Meta|AltGraph)$/.test(event.key)) usingKeyboard = true
   }
   const onKey = (event: KeyboardEvent) => {
-    if (!shortcut(event)) return
+    if (!pageShortcut(event)) return
     const { key, target } = event
-    if (!(target instanceof Element) || target.matches('input, textarea, select') || (target instanceof HTMLElement && target.isContentEditable)) return
     // Page Up and Page Down turn to the game before or after on a game's own page, and still scroll everywhere else. A
     // controller's shoulder buttons, which arrive as the same keys, turn the Library too.
     const turn = key.startsWith('Page') && (!event.isTrusted || document.querySelector(':root:not(:has(dialog[open])) .game'))
@@ -75,15 +79,8 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
     discardKeys()
     usingKeyboard = false
   }
-  addEventListener('focusin', discardKeys)
-  addEventListener('keydown', onAnyKey, true)
-  addEventListener('keydown', onKey)
-  addEventListener('pointerdown', onPointer)
-  return () => {
-    discardKeys()
-    removeEventListener('focusin', discardKeys)
-    removeEventListener('keydown', onAnyKey, true)
-    removeEventListener('keydown', onKey)
-    removeEventListener('pointerdown', onPointer)
-  }
+  addEventListener('focusin', discardKeys, { signal })
+  addEventListener('keydown', onAnyKey, { signal, capture: true })
+  addEventListener('keydown', onKey, { signal })
+  addEventListener('pointerdown', onPointer, { signal })
 }

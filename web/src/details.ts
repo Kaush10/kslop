@@ -4,12 +4,7 @@ export const DEVICES = ['Keyboard', 'Gamepad', 'Touch'] as const
 export type Device = (typeof DEVICES)[number]
 
 /** One action, and how each device does it. Keys that work together are separate caps. */
-export interface Control {
-  does: string
-  Keyboard?: string[]
-  Gamepad?: string[]
-  Touch?: string
-}
+export type Control = [action: string, keyboard: string[], gamepad?: string[] | null, touch?: string]
 
 /** What only a game's own page shows, so that the Library does not wait for it. */
 export interface Details {
@@ -33,15 +28,15 @@ export const DETAILS: Record<GameId, Details> = {
     ],
     shotHeight: 1000,
     controls: [
-      { does: 'Steer', Keyboard: ['A', 'D'], Gamepad: ['Left stick'], Touch: 'Slide your left thumb' },
-      { does: 'Gas and brake', Keyboard: ['W', 'S'], Gamepad: ['RT', 'LT'], Touch: 'Hold Gas or Brake' },
-      { does: 'Boost', Keyboard: ['Shift'], Gamepad: ['A'], Touch: 'Slide up from Gas' },
-      { does: 'Steady the car', Keyboard: ['Space'], Gamepad: ['B'] },
-      { does: 'Flash slower cars', Keyboard: ['H'], Gamepad: ['X'], Touch: 'Lights' },
-      { does: 'Change camera', Keyboard: ['C'], Gamepad: ['Y'], Touch: 'The view’s name' },
-      { does: 'Photo mode', Keyboard: ['P'], Touch: 'Photo' },
-      { does: 'Next track', Keyboard: ['N'], Gamepad: ['RB'], Touch: 'Skip' },
-      { does: 'Pause', Keyboard: ['Esc'], Gamepad: ['Menu'], Touch: 'Pause' },
+      ['Steer', ['A', 'D'], ['Left stick'], 'Slide your left thumb'],
+      ['Gas and brake', ['W', 'S'], ['RT', 'LT'], 'Hold Gas or Brake'],
+      ['Boost', ['Shift'], ['A'], 'Slide up from Gas'],
+      ['Steady the car', ['Space'], ['B']],
+      ['Flash slower cars', ['H'], ['X'], 'Lights'],
+      ['Change camera', ['C'], ['Y'], 'The view’s name'],
+      ['Photo mode', ['P'], null, 'Photo'],
+      ['Next track', ['N'], ['RB'], 'Skip'],
+      ['Pause', ['Esc'], ['Menu'], 'Pause'],
     ],
   },
   cyberworlds: {
@@ -67,15 +62,15 @@ export const DETAILS: Record<GameId, Details> = {
     ],
     shotHeight: 1000,
     controls: [
-      { does: 'Yell', Keyboard: ['Space'], Touch: 'Tap the bus' },
-      { does: 'Mega yell', Keyboard: ['Hold Space'], Touch: 'Hold, let go on green' },
-      { does: 'Change camera', Keyboard: ['1 to 5'], Touch: 'Camera name' },
-      { does: 'Shop, crew and map', Keyboard: ['M'], Touch: 'Menu' },
-      { does: 'Save a postcard', Keyboard: ['P'], Touch: 'Camera icon' },
-      { does: 'Fight: move, jump, guard', Keyboard: ['A', 'D', 'W', 'S'], Gamepad: ['Stick', 'A', 'LB'], Touch: 'Thumb pad' },
-      { does: 'Fight: jab and heavy', Keyboard: ['J', 'K'], Gamepad: ['X', 'Y'], Touch: 'Jab, Heavy' },
-      { does: 'Fight: yell and tag', Keyboard: ['L', 'U'], Gamepad: ['B', 'RB'], Touch: 'Yell, Tag' },
-      { does: 'Fight: super', Keyboard: ['Space'], Gamepad: ['RT'], Touch: 'Super' },
+      ['Yell', ['Space'], null, 'Tap the bus'],
+      ['Mega yell', ['Hold Space'], null, 'Hold, let go on green'],
+      ['Change camera', ['1 to 5'], null, 'Camera name'],
+      ['Shop, crew and map', ['M'], null, 'Menu'],
+      ['Save a postcard', ['P'], null, 'Camera icon'],
+      ['Fight: move, jump, guard', ['A', 'D', 'W', 'S'], ['Stick', 'A', 'LB'], 'Thumb pad'],
+      ['Fight: jab and heavy', ['J', 'K'], ['X', 'Y'], 'Jab, Heavy'],
+      ['Fight: yell and tag', ['L', 'U'], ['B', 'RB'], 'Yell, Tag'],
+      ['Fight: super', ['Space'], ['RT'], 'Super'],
     ],
   },
   'wirt-dash': {
@@ -89,13 +84,13 @@ export const DETAILS: Record<GameId, Details> = {
     ],
     shotHeight: 900,
     controls: [
-      { does: 'Run', Keyboard: ['←', '→'], Gamepad: ['Left stick'], Touch: 'Left thumb' },
-      { does: 'Jump', Keyboard: ['Space'], Gamepad: ['A'], Touch: 'Jump' },
-      { does: 'Dash', Keyboard: ['Shift'], Gamepad: ['X'], Touch: 'Dash' },
-      { does: 'Restart', Keyboard: ['R'], Touch: 'In the pause menu' },
-      { does: 'Mute', Keyboard: ['M'], Touch: 'Sound button' },
-      { does: 'Full screen', Keyboard: ['F'], Touch: 'Full screen button' },
-      { does: 'Pause', Keyboard: ['Esc'], Touch: 'Pause' },
+      ['Run', ['←', '→'], ['Left stick'], 'Left thumb'],
+      ['Jump', ['Space'], ['A'], 'Jump'],
+      ['Dash', ['Shift'], ['X'], 'Dash'],
+      ['Restart', ['R'], null, 'In the pause menu'],
+      ['Mute', ['M'], null, 'Sound button'],
+      ['Full screen', ['F'], null, 'Full screen button'],
+      ['Pause', ['Esc'], null, 'Pause'],
     ],
   },
 }

@@ -112,7 +112,7 @@ export function Diff({ cloud, device }: { cloud: Json; device: Json }) {
       <style>{styles}</style>
       {more && <p>Showing the first {MOST_ROWS} differences.</p>}
       {kinds.length > 2 ? (
-        <div className="kinds" role="group" aria-label="Show">
+        <div className="kinds segments" role="group" aria-label="Show">
           {kinds.map((kind) => (
             <button key={kind} ref={keepFocus} type="button" aria-pressed={kind === shown} onClick={() => setShown(kind)}>
               {KINDS[kind][0]} <b>{rows[kind].length}</b>

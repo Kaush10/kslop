@@ -1,9 +1,8 @@
-import { type Json, MAX_SAVE_BYTES } from 'kslop/contract'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { type ComponentProps, useLayoutEffect, useRef, useState } from 'react'
 import { getAccount, refresh } from './account'
 import { type Game, GAMES } from './catalog'
 import { fetchSave } from './cloud'
-import type { Standing, Standings } from './standing'
+import { MAX_FILE_BYTES, type Standing, type Standings } from './standing'
 
 const ACTION_ICONS = {
   enlarge: 'M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5',
@@ -19,18 +18,24 @@ export const ActionIcon = ({ name }: { name: keyof typeof ACTION_ICONS }) =>
     <path d={ACTION_ICONS[name]} />
   </svg>
 
+export function ActionKey({ name, children, ...props }: ComponentProps<'button'> & { name: keyof typeof ACTION_ICONS }) {
+  return (
+    <button className={name === 'delete' ? 'key danger' : 'key'} type="button" {...props}>
+      <ActionIcon name={name} />
+      {children}
+    </button>
+  )
+}
+
 export type Side = 'cloud' | 'device'
 
 /** The cloud save, or this device's when that is the only one. */
 export const preferred = ({ cloud }: Standing): Side => (cloud ? 'cloud' : 'device')
 
-async function readPayload(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<Json> {
-  if (side === 'device') return JSON.parse(device!.text)
+async function readPayload(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<unknown> {
+  if (side === 'device') return device!.save
   return verifiedCloudText ? JSON.parse(verifiedCloudText) : (await fetchSave(game.id, cloud!.etag)).payload
 }
-
-/** Spaced-out JSON is several times the size of the save in it. Anything past this is not worth reading. */
-export const MAX_FILE_BYTES = 16 * MAX_SAVE_BYTES
 
 function pretty(value: unknown) {
   const text = JSON.stringify(value, null, 2)
@@ -79,9 +84,11 @@ function useDownload(read: () => Promise<SaveFile>, report: (ok: boolean) => voi
   }
 }
 
-export function useExport(game: Game, standing: Standing, side = preferred(standing)) {
+/** Both export keys read the same copy. The game page also shows a receipt. */
+export function useExport(game: Game, standing: Standing, side?: Side) {
+  const source = side ?? preferred(standing)
   const [exported, setExported] = useState<Side | false>()
-  const copy = side === 'cloud' ? standing.cloud?.etag : standing.device
+  const copy = source === 'cloud' ? standing.cloud?.etag : standing.device
   useLayoutEffect(() => {
     // An outage can take away the cloud copy just as we report the failed read.
     setExported((last) => last === false && getAccount().status === 'offline' ? false : undefined)
@@ -89,9 +96,19 @@ export function useExport(game: Game, standing: Standing, side = preferred(stand
 
   const exportSave = useDownload(async () => {
     setExported(undefined)
-    return { name: `${game.id}-${side}-save.json`, text: await readSave(game, standing, side) }
-  }, (ok) => setExported(ok && side), copy)
-  return { exportSave, exported }
+    return { name: `${game.id}-${source}-save.json`, text: await readSave(game, standing, source) }
+  }, (ok) => setExported(ok && source), copy)
+  const key = (
+    <ActionKey name="export" data-resume={side && `export-${side}`} disabled={!copy} onClick={exportSave}>
+      {side ? 'Export JSON' : 'Export save'}
+    </ActionKey>
+  )
+  const receipt = (
+    <p className={exported === false ? 'notice' : 'done'} role="status">
+      {exported !== undefined && (exported ? `Exported ${game.name} (${exported}).` : 'Could not export. Check your connection.')}
+    </p>
+  )
+  return { key, receipt }
 }
 
 export const savedGames = (standings: Standings) => GAMES.filter(({ id }) => standings[id].cloud ?? standings[id].device)

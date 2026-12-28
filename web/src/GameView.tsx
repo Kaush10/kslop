@@ -2,6 +2,7 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { ActionIcon, useExport } from './export'
+import { restorePointerFocus } from './dialog'
 import { focusOn, gamepads, shortcut, usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './game.css?inline'
@@ -12,12 +13,12 @@ import { frameNamed, useStrip } from './useStrip'
 
 export function GameView({ game, standings }: { game: Game; standings: Standings }) {
   const standing = standings[game.id]
-  const { lastPlayedAt, sessions, progress, cloud, device, light, status, sync } = standing
+  const { lastPlayedAt, sessions, progress, cloud, light, status, sync } = standing
   const played = [sessions.cloud && `${sessions.cloud} in the cloud`, sessions.device && `${sessions.device} on this device`].filter(Boolean)
   // The longer wording says it all, unless the two copies have moved apart.
   const settled = status.startsWith(sync)
   const { about, controls } = DETAILS[game.id]
-  const { exportSave, exported } = useExport(game, standing)
+  const { key, receipt } = useExport(game, standing)
 
   return (
     <main className="game" style={theme(game)}>
@@ -61,16 +62,13 @@ export function GameView({ game, standings }: { game: Game; standings: Standings
             <dt>Save</dt>
             <dd>
               <Light standing={{ light, status: settled ? status : sync }} />
-              <small>{settled ? cloud && exact(cloud.updatedAt) : status}</small>
+              <small>{settled ? cloud?.updatedAt && exact(cloud.updatedAt) : status}</small>
             </dd>
           </div>
         </dl>
         <div className="keys">
-          <button className="key" type="button" disabled={!cloud && !device} onClick={exportSave}>
-            <ActionIcon name="export" />
-            Export save
-          </button>
-          {cloud || device ? (
+          {key}
+          {cloud || standing.device ? (
             <Link className="key" to={paths.saveOf(game)}>
               Manage save
             </Link>
@@ -79,9 +77,7 @@ export function GameView({ game, standings }: { game: Game; standings: Standings
               Manage save
             </button>
           )}
-          <p className={exported === false ? 'notice' : 'done'} role="status">
-            {exported !== undefined && (exported ? `Exported ${game.name} (${exported}).` : 'Could not export. Check your connection.')}
-          </p>
+          {receipt}
         </div>
       </section>
 
@@ -138,8 +134,8 @@ function Showcase({ game }: { game: Game }) {
   /** The frame that would not open, whose caption says so. */
   const [failed, setFailed] = useState<number>()
 
-  // A second click can blur the button in Safari. Reuse the same download even if focus left and came back.
-  const pending = useRef<'open' | 'cancelled'>(undefined)
+  // Keep the frame at activation. Blur cancels the opening, but another click can reuse the download.
+  const pending = useRef<{ index?: number }>(undefined)
   const pressed = useRef<PointerEvent>(undefined)
   const release = () => { pressed.current = undefined }
   const near = ({ clientX, clientY }: MouseEvent) => {
@@ -160,24 +156,22 @@ function Showcase({ game }: { game: Game }) {
   const pictures = (full: boolean) => shots.map((caption, index) => <li key={caption}>{picture(index, caption, full)}</li>)
 
   /** Safari does not focus a button that is clicked, and rings one that gets the focus any other way. */
-  const focusTrigger = () => trigger.current!.focus({ preventScroll: true, focusVisible: usingKeyboard })
-
   async function enlarge() {
-    focusTrigger()
+    trigger.current!.focus({ preventScroll: true, focusVisible: usingKeyboard })
     if (pending.current) {
-      pending.current = 'open'
+      pending.current.index = frame()
       return
     }
-    // The previous dialog may already be closed, with its close event still queued.
+    pending.current = { index: frame() }
+    // A close event can still be queued when the player opens the next picture.
     if (Large) setLarge(undefined)
-    pending.current = 'open'
     const loaded = await import('./Lightbox').catch(() => undefined)
-    const open = pending.current === 'open'
+    const { index } = pending.current
     pending.current = undefined
-    if (!open || !trigger.current) return
-    setFailed(loaded ? undefined : frame())
+    if (index === undefined || !trigger.current) return
+    setFailed(loaded ? undefined : index)
     if (!loaded) return
-    jump(frame())
+    jump(index)
     setLarge(() => loaded.Lightbox)
   }
 
@@ -190,6 +184,7 @@ function Showcase({ game }: { game: Game }) {
         const to = frameNamed(event.key, shots.length)
         if (to === undefined || !shortcut(event.nativeEvent)) return
         event.preventDefault()
+        if (pending.current?.index !== undefined) pending.current.index = to
         jump(to)
         // On a thumbnail, the ring goes with the picture. The picture itself keeps it.
         focusOn(document.activeElement?.closest('.thumbs')?.querySelectorAll('button')[to])
@@ -218,7 +213,7 @@ function Showcase({ game }: { game: Game }) {
             release()
           }}
           onBlur={() => {
-            if (pending.current) pending.current = 'cancelled'
+            if (pending.current) delete pending.current.index
           }}
         >
           <ActionIcon name="enlarge" />
@@ -263,11 +258,7 @@ function Showcase({ game }: { game: Game }) {
           at={at}
           onStep={jump}
           onClose={() => {
-            if (!usingKeyboard && document.activeElement === trigger.current) {
-              // The browser has given the focus back, and only a new one can go without the ring.
-              trigger.current!.blur()
-              focusTrigger()
-            }
+            restorePointerFocus(trigger.current)
             setLarge(undefined)
           }}
         >
@@ -280,6 +271,7 @@ function Showcase({ game }: { game: Game }) {
 
 /** The device in the player's hands: a finger, then a controller that is connected, then the keyboard. */
 function inHand(): Device {
+  if (chosen) return chosen
   if (media('(pointer: coarse)')?.matches) return 'Touch'
   return gamepads().some((pad) => pad?.connected) ? 'Gamepad' : 'Keyboard'
 }
@@ -289,9 +281,9 @@ let chosen: Device | undefined
 
 /** Wide screens show every device side by side. Narrow ones show the chosen device alone. */
 function Controls({ controls }: { controls: Control[] }) {
-  const [device, setDevice] = useState(() => chosen ?? inHand())
+  const [device, setDevice] = useState(inHand)
   useEffect(() => {
-    const follow = () => setDevice(chosen ?? inHand())
+    const follow = () => setDevice(inHand())
     addEventListener('gamepadconnected', follow)
     addEventListener('gamepaddisconnected', follow)
     return () => {
@@ -299,8 +291,8 @@ function Controls({ controls }: { controls: Control[] }) {
       removeEventListener('gamepaddisconnected', follow)
     }
   }, [])
-  const cell = (keys: string[] | string | undefined) => {
-    if (keys === undefined) return <span className="none">None</span>
+  const cell = (keys: string[] | string | null | undefined) => {
+    if (keys == null) return <span className="none">None</span>
     return typeof keys === 'string' ? keys : keys.map((key) => <kbd key={key}>{key}</kbd>)
   }
 
@@ -314,7 +306,7 @@ function Controls({ controls }: { controls: Control[] }) {
           </button>
         ))}
       </div>
-      <table>
+      <table className="bindings">
         <thead>
           <tr>
             <th scope="col">Action</th>
@@ -326,12 +318,12 @@ function Controls({ controls }: { controls: Control[] }) {
           </tr>
         </thead>
         <tbody>
-          {controls.map((control) => (
-            <tr key={control.does}>
-              <th scope="row">{control.does}</th>
-              {DEVICES.map((name) => (
+          {controls.map(([action, ...bindings]) => (
+            <tr key={action}>
+              <th scope="row">{action}</th>
+              {DEVICES.map((name, index) => (
                 <td key={name} data-current={name === device || undefined}>
-                  {cell(control[name])}
+                  {cell(bindings[index])}
                 </td>
               ))}
             </tr>

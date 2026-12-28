@@ -30,7 +30,8 @@ it('drops a pending launch when the same focused PLAY changes games', async () =
   const { listenForKeys } = await import('../src/focus')
   const { Home } = await import('../src/Home')
   const { GAMES } = await import('../src/catalog')
-  const stop = listenForKeys(() => {}, () => {})
+  const controller = new AbortController()
+  listenForKeys(() => {}, () => {}, controller.signal)
   const standings = allStandings({ status: 'guest', user: null, games: {} })
   const select = (game: typeof GAMES[number]) => root.render(<Home game={game} onSelect={select} standings={standings} />)
   try {
@@ -46,7 +47,7 @@ it('drops a pending launch when the same focused PLAY changes games', async () =
     expect(play.pathname).toBe('/wirt-dash/')
     expect(launch).not.toHaveBeenCalled()
   } finally {
-    stop()
+    controller.abort()
   }
 })
 

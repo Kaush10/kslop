@@ -150,6 +150,56 @@ test('C opens and closes the comparison from anywhere on the page, and only wher
   await expect(differs(page)).toHaveCount(0)
 })
 
+test('C keeps the toggle above the tabs even when the changes do not fit', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'sets its own size')
+  await page.setViewportSize({ width: 390, height: 360 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ x: 1 }))
+  await keep(page, { nightline90: night({ x: 2 }) })
+  await openSaves(page, '#nightline-90')
+
+  const release = await hold(page, /\/Diff-/)
+  await page.evaluate(() => scrollTo(0, 0))
+  await page.keyboard.press('c')
+  const toggle = button(page, 'Hide changes')
+  await expect(toggle).toBeFocused()
+  const rect = (await toggle.boundingBox())!
+  expect(rect.y).toBeGreaterThanOrEqual(0)
+  expect(rect.y + rect.height).toBeLessThan((await page.locator('.topbar nav').boundingBox())!.y)
+
+  // Close, reopen and switch games while the first download is still in flight.
+  await page.keyboard.press('c')
+  await page.keyboard.press('c')
+  await expect(toggle).toBeFocused()
+  await page.locator('.slot').filter({ hasText: 'Cyberworlds' }).click()
+  release()
+  await page.locator('.slot').filter({ hasText: 'NIGHTLINE' }).click()
+  await expect(button(page, 'See changes')).toBeVisible()
+  await page.keyboard.press('c')
+  await expect(differs(page)).toContainText('x12')
+})
+
+test('the saved times never contradict sync history or invent a missing date', async ({ page }) => {
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ x: 1 }))
+  await playOn(page, 'nightline90', night({ x: 2 }), -2 * HOUR)
+  await openSaves(page, '#nightline-90')
+  await expect(sync(page)).toContainText('This device has changed')
+  await expect(newer(page)).toHaveCount(0)
+  await expect(reading(page, 'Saved').locator('strong')).toHaveText('Not known')
+
+  await page.route(`${API}/auth/session?*`, async (route) => {
+    const response = await route.fetch()
+    const session = await response.json()
+    delete session.games[0].save.updatedAt
+    await route.fulfill({ response, json: session })
+  })
+  await page.reload()
+  await expect(reading(page, 'Saved')).toContainText('Cloud: Not known')
+  await expect(newer(page)).toHaveCount(0)
+})
+
 test('copies that both moved on are compared, and the comparison never lets a stale choice through', async ({ page }, info) => {
   allowConsole(page, /status of 412/)
   await signIn(page, newName())

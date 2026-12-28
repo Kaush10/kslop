@@ -131,6 +131,29 @@ p {
   }
 }
 
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  text-align: left;
+}
+
+th {
+  font-weight: 600;
+}
+
+/* Game controls and the shortcuts sheet use the same key table. */
+.bindings tr {
+  border-bottom: 1px solid var(--line);
+}
+
+.bindings thead th {
+  font-weight: 450;
+}
+
 kbd {
   display: inline-grid;
   place-items: center;
@@ -148,7 +171,8 @@ kbd {
 }
 
 /* Round like a controller's buttons, so its B is not taken for the key. */
-.pad {
+.pad,
+.shortcuts td:last-child kbd {
   border-radius: 13px;
 }
 
@@ -201,11 +225,14 @@ kbd {
     0 0 #060708;
 }
 
-.key:disabled {
-  color: var(--slate);
+/* A locked game is still a stop for the arrow keys. */
+.key:disabled,
+.key.play.locked {
   background: var(--plate);
   box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--slate);
   translate: none;
+  filter: none;
   cursor: default;
 }
 
@@ -219,7 +246,7 @@ kbd {
     0 3px var(--lip);
 }
 
-.key.play:active,
+a.play:active,
 .key.main:active {
   box-shadow:
     inset 0 1px #ffffff80,
@@ -230,16 +257,6 @@ kbd {
   font-stretch: 125%;
   font-weight: 800;
   letter-spacing: 0.02em;
-}
-
-/* Still a stop for the arrow keys, but there is nothing behind it. */
-.key.play.locked {
-  background: var(--plate);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--slate);
-  translate: none;
-  filter: none;
-  cursor: default;
 }
 
 .key.google {
@@ -261,6 +278,27 @@ kbd {
   a.key:hover {
     filter: brightness(1.12);
   }
+}
+
+/* The control picker and the filter for changes. */
+.segments {
+  gap: 4px;
+  border-radius: 8px;
+  background: var(--graphite);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.segments button {
+  border-radius: 5px;
+  color: var(--ash);
+  font-weight: 600;
+  text-align: center;
+}
+
+.segments [aria-pressed='true'] {
+  background: var(--raised);
+  box-shadow: inset 0 1px #ffffff1f;
+  color: var(--bone);
 }
 
 /* Small readings */
@@ -337,16 +375,20 @@ kbd {
   gap: 4px;
 }
 
-.topbar nav a {
-  position: relative;
+.topbar nav a,
+.me {
   display: flex;
   align-items: center;
-  gap: 8px;
   height: 44px;
   padding: 0 14px;
   border-radius: 6px;
-  color: #ffffffd9;
   font-weight: 600;
+}
+
+.topbar nav a {
+  position: relative;
+  gap: 8px;
+  color: #ffffffd9;
 }
 
 .topbar nav a[aria-current] {
@@ -367,14 +409,8 @@ kbd {
 }
 
 .me {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  height: 44px;
   margin-left: auto;
-  padding: 0 14px;
-  border-radius: 6px;
-  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -540,7 +576,6 @@ kbd {
 
 .hero .play {
   min-width: 168px;
-  min-height: 54px;
   font-size: 18px;
 }
 
@@ -574,20 +609,22 @@ kbd {
   border-radius: 8px;
 }
 
+.card strong,
+.slot strong {
+  font-stretch: 108%;
+  font-weight: 650;
+}
+
 .card strong {
   margin-top: 11px;
   padding-right: 60px;
   overflow: hidden;
-  font-stretch: 108%;
-  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .card .light {
   padding-right: 60px;
-  color: var(--ash);
-  font-size: 14px;
 }
 
 .shot {
@@ -661,8 +698,14 @@ kbd {
   color: var(--accent);
 }
 
+.bindings thead th,
 .playbar dt,
-.demo dt {
+.demo dt,
+.card .light,
+.slot .light,
+.compare dt,
+.compare span,
+.activity li {
   color: var(--ash);
   font-size: 14px;
 }
@@ -754,14 +797,10 @@ kbd {
 
 .slot strong {
   align-self: end;
-  font-stretch: 108%;
-  font-weight: 650;
 }
 
 .slot .light {
   align-self: start;
-  color: var(--ash);
-  font-size: 14px;
 }
 
 .slot[aria-expanded='true'] {
@@ -896,8 +935,6 @@ kbd {
 .compare dt,
 .compare span {
   display: block;
-  color: var(--ash);
-  font-size: 14px;
 }
 
 .diff {
@@ -944,8 +981,6 @@ kbd {
 }
 
 .activity li {
-  color: var(--ash);
-  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -962,10 +997,14 @@ kbd {
   font-size: inherit;
 }
 
-.activity strong {
-  overflow: hidden;
+.activity strong,
+.picks strong {
   color: var(--bone);
   font-size: 16px;
+}
+
+.activity strong {
+  overflow: hidden;
   text-overflow: ellipsis;
 }
 
@@ -1008,11 +1047,6 @@ kbd {
   display: block;
 }
 
-.picks strong {
-  color: var(--bone);
-  font-size: 16px;
-}
-
 .picks small,
 .picks .light {
   font-size: 14px;
@@ -1028,15 +1062,11 @@ kbd {
   color: var(--warn);
 }
 
-.picks [aria-disabled] strong,
 .picks [aria-checked='false'] strong {
   color: var(--slate);
 }
 
-.picks button::before {
-  content: '';
-  width: 20px;
-  height: 20px;
+.picks svg {
   border-radius: 4px;
   box-shadow: inset 0 0 0 2px var(--slate);
 }
@@ -1045,8 +1075,8 @@ kbd {
   background: var(--plate);
 }
 
-.picks [aria-checked='true']::before {
-  background: var(--bone) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5 10.5 3.5 3.5L15 6.5' fill='none' stroke='%230b0d0f' stroke-width='2.4'/%3E%3C/svg%3E");
+.picks [aria-checked='true'] svg {
+  background: var(--bone);
   box-shadow: none;
 }
 
@@ -1446,7 +1476,7 @@ kbd {
     grid-template-columns: 20px minmax(0, 1fr);
   }
 
-  .picks button::before {
+  .picks svg {
     grid-row: span 3;
   }
 

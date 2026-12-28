@@ -1,12 +1,11 @@
-import { MAX_SAVE_BYTES, parseJson, type PlaySummary, type User } from 'kslop/contract'
+import { MAX_SAVE_BYTES, type PlaySummary, type User } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
 import { noteKey, readNote, type SyncNote, writeDevice, writeNote } from 'kslop/storage'
 import { currentUser, refresh } from './account'
-import { type Game, GAMES } from './catalog'
-import { accepts, cloudText, type Fields, onto, withoutGhost } from './check'
+import type { Game } from './catalog'
+import { accepts, cloudText, type Fields, onto, readFile, tooLarge, withoutGhost } from './check'
 import { fetchSave, putSave } from './cloud'
-import { MAX_FILE_BYTES } from './export'
-import { bytesOf, type DeviceSave, noteName, readDeviceSave, savedTime, size, type Standing, type Standings } from './standing'
+import { bytesOf, type DeviceSave, MAX_FILE_BYTES, noteName, readDeviceSave, savedTime, type Standing, type Standings } from './standing'
 
 /** A save read from a file, not yet on this device. */
 export interface Backup {
@@ -18,32 +17,6 @@ export interface Backup {
   /** Only in a file from Export all saves, and not in the first of those. */
   savedAt?: number | null
   exportedAt?: number | null
-}
-
-const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
-export const NOT_A_BUNDLE = 'This is not a file from Export all saves. A single game’s save goes in with Import JSON, under that game.'
-
-/** Both pickers understand the same bundle, including older exports without a date. */
-export async function readFile(file: File, single = false) {
-  if (file.size > GAMES.length * MAX_FILE_BYTES) return tooLarge()
-  let json: unknown
-  try {
-    json = parseJson(await file.arrayBuffer())
-  } catch {
-    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
-    return `This file could not be read as JSON. Choose one made with ${single ? 'Export JSON' : 'Export all saves'}.`
-  }
-  if (!isRecord(json) || !isRecord(json.saves)) {
-    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
-    return { json, saves: null, exportedAt: null }
-  }
-  const { saves, exportedAt } = json
-  if (exportedAt === undefined) return { saves, exportedAt: null }
-  // Date.parse alone accepts partial dates and rolls impossible days into the next month.
-  if (typeof exportedAt !== 'string') return NOT_A_BUNDLE
-  const date = new Date(exportedAt)
-  if (date.toJSON() !== exportedAt || date.getTime() < 0) return NOT_A_BUNDLE
-  return { saves, exportedAt: date.getTime() }
 }
 
 /** The save ready to import, what is wrong with it, or null when it is not this game's. */
