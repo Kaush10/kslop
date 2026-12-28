@@ -1,7 +1,7 @@
-import { type CSSProperties, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
-import { ActionIcon, exportSave } from './export'
+import { ActionIcon, exportSave, preferred } from './export'
 import { gamepads, usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './game.css?inline'
@@ -16,6 +16,14 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
   // The longer wording says it all, unless the two copies have moved apart.
   const settled = status.startsWith(sync)
   const { about, controls } = DETAILS[game.id]
+  const [exported, setExported] = useState<{ text: string; failed: boolean }>()
+
+  async function save() {
+    setExported(undefined)
+    const done = await exportSave(game, standing)
+    setExported({ text: done ? `Exported ${game.name} (${preferred(standing)}).` : 'Could not export. Check your connection.', failed: !done })
+  }
+
   return (
     <main className="game" style={theme(game)}>
       <style>{styles}</style>
@@ -63,7 +71,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
           </div>
         </dl>
         <div className="keys">
-          <button className="key" type="button" disabled={!cloud && !device} onClick={() => void exportSave(game, standing)}>
+          <button className="key" type="button" disabled={!cloud && !device} onClick={() => void save()}>
             <ActionIcon name="export" />
             Export save
           </button>
@@ -76,6 +84,9 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
               Manage save
             </button>
           )}
+          <p className={exported?.failed ? 'notice' : 'done'} role="status">
+            {exported?.text}
+          </p>
         </div>
       </section>
 
@@ -112,6 +123,9 @@ function Siblings({ game }: { game: Game }) {
   )
 }
 
+/** How far a press can wander and still be a click. Any further is a drag, which opens nothing. */
+const DRAG = 10
+
 /** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. Any of them opens full screen. */
 function Showcase({ game }: { game: Game }) {
   const { shots, shotHeight } = DETAILS[game.id]
@@ -125,6 +139,7 @@ function Showcase({ game }: { game: Game }) {
 
   // A second click can blur the button in Safari. Reuse the same download even if focus left and came back.
   const pending = useRef<'open' | 'cancelled'>(undefined)
+  const pressed = useRef({ x: 0, y: 0 })
   const { frame, show, jump, onScroll } = useStrip(reel, at, setAt)
 
   const picture = (index: number, alt: string, full = false) => (
@@ -169,7 +184,13 @@ function Showcase({ game }: { game: Game }) {
           ref={trigger}
           aria-haspopup="dialog"
           aria-label={`View full screen: ${shots[at]}`}
-          onClick={() => void enlarge()}
+          onPointerDown={({ clientX, clientY }) => {
+            pressed.current = { x: clientX, y: clientY }
+          }}
+          onClick={({ detail, clientX, clientY }) => {
+            // A click from a key counts no presses, and happens nowhere.
+            if (!detail || Math.hypot(clientX - pressed.current.x, clientY - pressed.current.y) <= DRAG) void enlarge()
+          }}
           onBlur={() => {
             if (pending.current) pending.current = 'cancelled'
           }}
@@ -181,6 +202,9 @@ function Showcase({ game }: { game: Game }) {
         <ul>{pictures(false)}</ul>
       </div>
       <p className="caption">
+        <small>
+          {at + 1} / {shots.length}
+        </small>
         {failed === at ? (
           <span className="notice" role="alert">
             Could not open this full screen. Check your connection, then refresh.
@@ -242,6 +266,15 @@ let chosen: Device | undefined
 /** Wide screens show every device side by side. Narrow ones show the chosen device alone. */
 function Controls({ controls }: { controls: Control[] }) {
   const [device, setDevice] = useState(() => chosen ?? inHand())
+  useEffect(() => {
+    const follow = () => setDevice(chosen ?? inHand())
+    addEventListener('gamepadconnected', follow)
+    addEventListener('gamepaddisconnected', follow)
+    return () => {
+      removeEventListener('gamepadconnected', follow)
+      removeEventListener('gamepaddisconnected', follow)
+    }
+  }, [])
   const cell = (keys: string[] | string | undefined) => {
     if (keys === undefined) return <span className="none">None</span>
     return typeof keys === 'string' ? keys : keys.map((key) => <kbd key={key}>{key}</kbd>)

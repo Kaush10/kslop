@@ -896,37 +896,38 @@ test('nothing on the way around animates for someone who asked for less motion',
   expect(await page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
 })
 
+/** A controller that starts unplugged, and a count of the frames the page asks for. */
+const fakePads = () => {
+  const pad = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }
+  let pads: unknown[] = [null]
+  navigator.getGamepads = () => pads as Gamepad[]
+  const request = window.requestAnimationFrame.bind(window)
+  const state = { frames: 0, pad, plug: (on: boolean) => {
+    pads = [on ? pad : null]
+    dispatchEvent(new Event(on ? 'gamepadconnected' : 'gamepaddisconnected'))
+  } }
+  window.requestAnimationFrame = (run) => {
+    state.frames++
+    return request(run)
+  }
+  Object.assign(window, { pads: state })
+}
+type Pads = { pads: { frames: number; pad: { axes: number[]; buttons: { pressed: boolean }[] }; plug(on: boolean): void } }
+const plug = (page: Page, on: boolean) => page.evaluate((on) => (window as unknown as Pads).pads.plug(on), on)
+/** Long enough for the page to have looked at the controller. */
+const twoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+
 test.describe('a controller', () => {
   test.skip(({ isMobile }) => isMobile, 'one screen size is enough')
 
-  test.beforeEach(({ page }) =>
-    page.addInitScript(() => {
-      const pad = { connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false })) }
-      let pads: unknown[] = [null]
-      navigator.getGamepads = () => pads as Gamepad[]
-      const request = window.requestAnimationFrame.bind(window)
-      const state = { frames: 0, pad, plug: (on: boolean) => {
-        pads = [on ? pad : null]
-        dispatchEvent(new Event(on ? 'gamepadconnected' : 'gamepaddisconnected'))
-      } }
-      window.requestAnimationFrame = (run) => {
-        state.frames++
-        return request(run)
-      }
-      Object.assign(window, { pads: state })
-    }),
-  )
+  test.beforeEach(({ page }) => page.addInitScript(fakePads))
 
-  type Pads = { pads: { frames: number; pad: { axes: number[]; buttons: { pressed: boolean }[] }; plug(on: boolean): void } }
-  const plug = (page: Page, on: boolean) => page.evaluate((on) => (window as unknown as Pads).pads.plug(on), on)
   const framesIn = async (page: Page, ms: number) => {
     const count = () => page.evaluate(() => (window as unknown as Pads).pads.frames)
     const before = await count()
     await page.waitForTimeout(ms)
     return (await count()) - before
   }
-  /** Long enough for the page to have looked at the controller. */
-  const twoFrames = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   const press = async (page: Page, button: number) => {
     for (const pressed of [true, false]) {
       await page.evaluate(([button, pressed]) => void ((window as unknown as Pads).pads.pad.buttons[button]!.pressed = pressed), [button, pressed] as const)
@@ -1389,4 +1390,26 @@ test.describe('a controller', () => {
     await expect(enlarge).toHaveAccessibleName('View full screen: A hit lands in the fight outside McDonald’s')
     expect(await page.locator('.reel').evaluate((reel) => getComputedStyle(reel).outlineStyle)).toBe('solid')
   })
+})
+
+test('a narrow game page that is already open follows a controller in and out, until a device is chosen', async ({ page, isMobile }) => {
+  await page.addInitScript(fakePads)
+  await page.setViewportSize({ width: 600, height: 900 })
+  await page.goto(`${STORE}games/nightline-90/`, { waitUntil: 'networkidle' })
+  const controls = page.getByRole('group', { name: 'Show controls for' })
+  const shown = controls.getByRole('button', { pressed: true })
+  // A finger is in hand whatever else is plugged in.
+  const [alone, plugged, picked] = isMobile ? ['Touch', 'Touch', 'Keyboard'] : ['Keyboard', 'Gamepad', 'Touch']
+  await expect(shown).toHaveText(alone)
+  for (const [on, device] of [[true, plugged], [false, alone], [true, plugged]] as const) {
+    await plug(page, on)
+    await twoFrames(page)
+    await expect(shown).toHaveText(device)
+  }
+  await controls.getByRole('button', { name: picked }).click()
+  for (const on of [false, true]) {
+    await plug(page, on)
+    await twoFrames(page)
+    await expect(shown).toHaveText(picked)
+  }
 })

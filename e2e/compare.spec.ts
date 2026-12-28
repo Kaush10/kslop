@@ -251,6 +251,65 @@ test('a game’s page counts sessions on both sides, dates the last one, and goe
   await expect(sync(page)).toContainText('This device has changed since the last sync.')
 })
 
+test('Export save on a game’s page says under the keys how it went, and nothing moves', async ({ page, viewport }) => {
+  allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  const exporter = page.getByRole('button', { name: 'Export save' })
+  const said = page.locator('.playbar').getByRole('status')
+  const downloads: string[] = []
+  page.on('download', (download) => downloads.push(download.suggestedFilename()))
+  const layout = () => page.locator('.playbar, .details').evaluateAll((nodes) =>
+    nodes.map((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return [left, top + scrollY, width, height] }))
+  /** The line is one line high, and inside the bar. */
+  const fits = () => said.evaluate((line) => {
+    const text = document.createRange()
+    text.selectNodeContents(line)
+    const own = line.getBoundingClientRect()
+    const bar = line.closest('.playbar')!.getBoundingClientRect()
+    return {
+      lines: new Set([...text.getClientRects()].map(({ bottom }) => Math.round(bottom))).size,
+      inside: own.left >= bar.left && own.right <= bar.right && own.top >= bar.top && own.bottom <= bar.bottom,
+    }
+  })
+
+  for (const [width, height] of [[viewport!.width, viewport!.height], [320, 568]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`${STORE}games/cyberworlds/`)
+    await expect(exporter).toBeEnabled()
+    await exporter.scrollIntoViewIfNeeded()
+    const before = await layout()
+
+    await page.route(`${API}/api/saves/cyberworlds`, (route) => route.abort())
+    await exporter.click()
+    await expect(said).toHaveText('Could not export. Check your connection.')
+    expect(downloads).toEqual([])
+    expect(await layout(), `at ${width}px`).toEqual(before)
+    expect(await fits(), `at ${width}px`).toEqual({ lines: 1, inside: true })
+    await page.unrouteAll({ behavior: 'wait' })
+
+    // Safari leaves a clicked button unfocused, so the key is what shows the focus stays.
+    await exporter.press('Enter')
+    await expect(said).toHaveText('Exported Cyberworlds (cloud).')
+    // The browser reports a download after the page has moved on. This also catches one from the try that failed.
+    await expect.poll(() => downloads).toEqual(['cyberworlds-cloud-save.json'])
+    await expect(exporter).toBeFocused()
+    expect(await layout(), `at ${width}px`).toEqual(before)
+    expect(await fits(), `at ${width}px`).toEqual({ lines: 1, inside: true })
+    downloads.length = 0
+  }
+})
+
+test('Export save says it took this device’s copy when that is the only one', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, { 'cyberworlds.journey': { zenith: { awakened: true } } })
+  await page.goto(`${STORE}games/cyberworlds/`)
+  const exporting = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export save' }).click()
+  expect((await exporting).suggestedFilename()).toBe('cyberworlds-device-save.json')
+  await expect(page.locator('.playbar').getByRole('status')).toHaveText('Exported Cyberworlds (device).')
+})
+
 test('an open comparison follows edits and sync notes from another tab', async ({ page, context }) => {
   await signIn(page, newName())
   await agree(page, 'nightline-90', 'nightline90', night({ x: 1 }))

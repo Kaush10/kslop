@@ -77,6 +77,14 @@
   color: var(--ash);
 }
 
+/* Only the first line makes way for it. */
+.caption small {
+  float: right;
+  margin-left: 16px;
+  font-size: 14px;
+  line-height: 24px;
+}
+
 .thumbs {
   grid-area: 2 / 2;
   align-self: end;

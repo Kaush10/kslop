@@ -338,6 +338,7 @@ kbd {
 }
 
 .topbar nav a {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -356,6 +357,13 @@ kbd {
 
 .topbar nav .icon {
   display: none;
+}
+
+/* In the room the tab already has, so its name stays put. */
+.topbar nav .light {
+  position: absolute;
+  top: 10px;
+  right: 4px;
 }
 
 .me {
@@ -477,7 +485,7 @@ kbd {
   align-content: end;
   justify-items: start;
   gap: 24px;
-  padding: calc(var(--top) + 24px) var(--gutter) 36px;
+  padding: calc(var(--top) + 8px) var(--gutter) 36px;
   touch-action: pan-y;
   user-select: none;
 }
@@ -506,6 +514,28 @@ kbd {
   font-size: 18px;
   line-height: 1.45;
   text-shadow: 0 1px 12px var(--shade);
+}
+
+/* One line whatever the game, so PLAY never moves. What does not fit is left off its end. */
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  height: 1lh;
+  margin-top: -6px;
+  clip-path: inset(-12px -12px -3px);
+  font-size: 14px;
+  font-weight: 550;
+  text-shadow:
+    0 0 3px var(--shade),
+    0 0 8px var(--shade);
+}
+
+.readout .progress {
+  display: inline-block;
+  width: 56px;
+  margin-left: 10px;
+  vertical-align: middle;
 }
 
 .hero .play {
@@ -1256,6 +1286,11 @@ kbd {
     display: block;
   }
 
+  .topbar nav .light {
+    top: 6px;
+    right: calc(50% - 15px);
+  }
+
   .me {
     margin-right: -14px;
   }
@@ -1269,7 +1304,8 @@ kbd {
   }
 
   .hero {
-    height: calc(76svh - var(--tabs));
+    /* Fixed, so PLAY never moves, and on a short phone still tall enough for all of it. */
+    height: max(76svh - var(--tabs), var(--top) + 390px);
     justify-items: stretch;
     gap: 18px;
     padding-bottom: 6px;

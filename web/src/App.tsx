@@ -8,7 +8,7 @@ import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
 import { back, lastLink, paths, useRoute } from './router'
 import type { Shortcuts as ShortcutsSheet } from './Shortcuts'
-import { allStandings, standingKeys } from './standing'
+import { allStandings, standingKeys, type Standings } from './standing'
 import { Icon, Link } from './ui'
 
 const TABS = [
@@ -134,7 +134,7 @@ export function App() {
 
   return (
     <>
-      <TopBar view={route.view} account={account} />
+      <TopBar view={route.view} account={account} standings={standings} />
       {route.view === 'home' && <Home game={spotlight} onSelect={setChosen} standings={standings} />}
       {route.view === 'game' &&
         (GameView ? <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} /> : <Missing title={route.game.name} />)}
@@ -218,7 +218,8 @@ const Missing = ({ title }: { title: string }) => (
   </main>
 )
 
-function TopBar({ view, account: { status, user } }: { view: string; account: Account }) {
+function TopBar({ view, account: { status, user }, standings }: { view: string; account: Account; standings: Standings }) {
+  const waiting = GAMES.filter(({ id }) => standings[id].light === 'warn').length
   return (
     <div className="topbar" data-group>
       <Link className="wordmark" to={paths.home} aria-label="kslop home">
@@ -228,10 +229,18 @@ function TopBar({ view, account: { status, user } }: { view: string; account: Ac
         {TABS.map(([id, label, icon]) => {
           const to = paths[id]
           const on = id === 'home' ? view === 'home' || view === 'game' : view === id
+          const warn = id === 'saves' && waiting > 0
           return (
-            <Link key={to} to={to} aria-current={on ? 'page' : undefined} data-entry={on || undefined}>
+            <Link
+              key={to}
+              to={to}
+              aria-label={warn ? `${label} (${waiting} ${waiting === 1 ? 'game needs' : 'games need'} attention)` : undefined}
+              aria-current={on ? 'page' : undefined}
+              data-entry={on || undefined}
+            >
               <Icon name={icon} />
               {label}
+              {warn && <span className="light" data-light="warn" />}
             </Link>
           )
         })}
