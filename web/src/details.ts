@@ -14,7 +14,7 @@ export interface Control {
 /** What only a game's own page shows, so that the Library does not wait for it. */
 export interface Details {
   about: string
-  /** Captions, in order. The pictures are `<id>-1` to `<id>-4`. */
+  /** Captions, in order. Picture names start at `<id>-1`. */
   shots: string[]
   /** Height of a screenshot 1600 wide. */
   shotHeight: number
