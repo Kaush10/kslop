@@ -33,15 +33,17 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
     const { key, target } = event
     if (!(target instanceof Element) || target.matches('input, textarea, select') || (target instanceof HTMLElement && target.isContentEditable)) return
+    // Held down, these act once. A repeat would go on to close or leave the next thing.
+    if (event.repeat && /^(escape|[?p])$/i.test(key)) return event.preventDefault()
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
-    if (key === '?' && !event.repeat) onHelp()
+    if (key === '?') onHelp()
     const arrow = key.startsWith('Arrow')
     // Page Up and Page Down still scroll. Only a controller's shoulder buttons, which arrive as the same keys, turn to a game.
-    const turn = /^[1-4]$/.test(key) || (key.startsWith('Page') && !event.isTrusted)
-    if (!arrow && !turn && key !== 'Home' && key !== 'End') return
+    const act = /^[1-4p]$/i.test(key) || (key.startsWith('Page') && !event.isTrusted)
+    if (!arrow && !act && key !== 'Home' && key !== 'End') return
     if (handle) {
       if (handle(key)) event.preventDefault()
-    } else if (arrow || turn || document.activeElement?.closest('[data-group]')) {
+    } else if (arrow || act || document.activeElement?.closest('[data-group]')) {
       event.preventDefault()
       queue.push(key)
       void preloadNav()

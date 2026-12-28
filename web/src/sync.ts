@@ -3,12 +3,10 @@ import { FUHDEV_KEYS, isRecord, isRideSlot, isRoute } from 'kslop/progress'
 import { noteKey, readNote, type SyncNote, writeDevice, writeNote } from 'kslop/storage'
 import { currentUser, refresh } from './account'
 import type { Game } from './catalog'
-import { bytesOf, cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
+import { cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
 import { fetchSave, putSave } from './cloud'
 import { MAX_FILE_BYTES } from './export'
-import { type DeviceSave, noteName, parsedDeviceSave, readDeviceSave, type Standing, type Standings } from './standing'
-
-export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)
+import { bytesOf, type DeviceSave, noteName, parsedDeviceSave, readDeviceSave, size, type Standing, type Standings } from './standing'
 
 export type Fields = Record<string, unknown>
 
@@ -183,8 +181,7 @@ export async function restoreCloud(game: Game, user: User, { cloud, device }: St
 export function uploadBody(game: Game, device: DeviceSave): string | null {
   const payload = cloudText(game, device)
   if (payload === null) return null
-  const schemaVersion = readNote(noteName(game), game.schemaVersion)?.schemaVersion ?? game.schemaVersion
-  const body = `{"schemaVersion":${schemaVersion},"payload":${payload}}`
+  const body = `{"schemaVersion":${device.schemaVersion},"payload":${payload}}`
   return bytesOf(body) > MAX_SAVE_BYTES ? null : body
 }
 

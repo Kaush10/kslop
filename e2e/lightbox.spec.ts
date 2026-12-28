@@ -291,7 +291,8 @@ test.describe('from the keyboard', () => {
     await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe('visible')
-    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('link', { name: 'Details' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
     await expect(page.locator('.shelf a:focus')).toHaveCount(1)
   })
 

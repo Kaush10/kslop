@@ -6,7 +6,7 @@ import { GAMES } from './catalog'
 import { focusOn, listenForKeys, preloadNav, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
-import { back, paths, useRoute } from './router'
+import { back, lastLink, paths, useRoute } from './router'
 import type { Shortcuts as ShortcutsSheet } from './Shortcuts'
 import { allStandings, standingKeys } from './standing'
 import { Icon, Link } from './ui'
@@ -102,7 +102,7 @@ export function App() {
 
   useEffect(() => {
     // Nothing runs until a controller is there, and it stops when the last one goes.
-    const onGamepad = () => void import('./gamepad').then(({ start }) => start()).catch(() => {})
+    const onGamepad = () => void import('./gamepad').catch(() => {})
     addEventListener('gamepadconnected', onGamepad)
     try {
       if (navigator.getGamepads?.().some(Boolean)) onGamepad()
@@ -122,7 +122,9 @@ export function App() {
     if (route.view === 'game') setChosen(route.game)
     else if (route.view !== 'home' && arrived.current) setChosen(spotlight)
     const enter = () => {
-      if (usingKeyboard) focusOn(document.querySelector<HTMLElement>('[data-first]'), { preventScroll: true })
+      if (!usingKeyboard) return
+      const link = lastLink()
+      focusOn(link ?? document.querySelector<HTMLElement>('[data-first]'), { preventScroll: !link })
     }
     if (dialog.current?.open) {
       // History can move while a modal still makes the new page inert.
@@ -152,6 +154,11 @@ export function App() {
           <kbd aria-hidden="true">?</kbd>
           Shortcuts
         </button>
+        {/* First of the hints, which are set from the right, so the others stay put as it comes and goes. */}
+        <span className="quick" aria-hidden="true">
+          <kbd>P</kbd>
+          Play
+        </span>
         <span aria-hidden="true">
           <kbd>←</kbd>
           <kbd>→</kbd>

@@ -1,10 +1,13 @@
 import { createKslopClient } from 'kslop'
+import type { GameId } from 'kslop/contract'
 import { createFakeApi } from 'kslop/fake-api'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { art, GAMES } from './catalog'
 import { theme } from './ui'
 
 const game = GAMES[0]!
+/** Not the game's own id, as the SDK notes a session under it when the player leaves. */
+const id = 'preview' as GameId
 const START = 12
 const label = (stars: number) => `${stars} of 48 stars`
 
@@ -16,7 +19,7 @@ interface Demo {
 function start(onCloudStars: (stars: number) => void) {
   const api = createFakeApi({ id: 'preview', name: 'Player One', email: 'player@example.com', avatarUrl: null })
   const client = createKslopClient<Demo>({
-    gameId: game.id,
+    gameId: id,
     schemaVersion: 1,
     localStorageKey: 'kslop.preview',
     fetch: api.fetch,
@@ -37,7 +40,7 @@ export function Preview() {
   const [{ api, client, signIn }] = useState(() => start(setHere))
   const { status } = useSyncExternalStore(client.subscribe, () => client.state)
   const corner = useRef<HTMLDivElement>(null)
-  const cloud = (api.saves.get(game.id)?.payload as Demo | undefined)?.stars
+  const cloud = (api.saves.get(id)?.payload as Demo | undefined)?.stars
 
   useEffect(() => {
     const unmount = client.mountAccountBadge(corner.current!, { accent: game.accent })
@@ -55,8 +58,8 @@ export function Preview() {
   /** Signs in first if need be, so there is a cloud save to play from. */
   async function playElsewhere(won: number) {
     await signIn()
-    const { stars } = api.saves.get(game.id)!.payload as unknown as Demo
-    await api.store(game.id, { stars: stars + won })
+    const { stars } = api.saves.get(id)!.payload as unknown as Demo
+    await api.store(id, { stars: stars + won })
   }
 
   async function playBoth() {

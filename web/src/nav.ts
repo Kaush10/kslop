@@ -83,6 +83,15 @@ export function moveToEnd(directions: Direction[]): boolean {
   return true
 }
 
+/** Going up or down, a group with a way in is as wide as all of it. The Spotlight is above every card, and PLAY above only the first. */
+function boxOf(node: HTMLElement, direction: Direction): Box {
+  const box = node.getBoundingClientRect()
+  const group = direction === 'ArrowUp' || direction === 'ArrowDown' ? node.closest('[data-group]:has([data-entry])') : null
+  if (!group) return box
+  const { left, right } = group.getBoundingClientRect()
+  return { left, right, top: box.top, bottom: box.bottom }
+}
+
 export function moveFocus(direction: Direction): boolean {
   const scope = document.querySelector('dialog[open]') ?? document
   const all = controls(scope)
@@ -118,7 +127,7 @@ export function moveFocus(direction: Direction): boolean {
   }
   if (!next) {
     const pool = group ? outside : [...inside, ...outside]
-    const poolBoxes = pool.map((node) => node.getBoundingClientRect())
+    const poolBoxes = pool.map((node) => boxOf(node, direction))
     const idx = nearestFrom(fromBox, pool, poolBoxes, direction)
     if (idx >= 0) next = pool[idx]
     // Two groups side by side are reached from any row of either.
@@ -157,7 +166,21 @@ function turnTo(key: string): boolean {
   return true
 }
 
+let playedAt = -Infinity
+
+/** Plays the game this page is about, or the one that has the focus. */
+function play(): boolean {
+  if (document.querySelector('dialog[open]')) return false
+  const link = (document.querySelector('.game') ?? document.activeElement?.closest('.card, .hero'))?.querySelector<HTMLElement>('a.play')
+  // The page still hears keys until the game opens, and works again if the player stops it from opening.
+  if (!link || performance.now() - playedAt < 1000) return false
+  playedAt = performance.now()
+  link.click()
+  return true
+}
+
 export function handleNavKey(key: string): boolean {
+  if (key.toLowerCase() === 'p') return play()
   if (key.startsWith('Arrow')) return moveFocus(key as Direction)
   return ENDS[key] ? moveToEnd(ENDS[key]) : turnTo(key)
 }

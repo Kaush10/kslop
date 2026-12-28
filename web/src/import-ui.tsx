@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
-import { bytesOf } from './check'
-import type { DeviceSave } from './standing'
-import { type Backup, size } from './sync'
+import { size } from './standing'
+import type { Backup } from './sync'
 
 /** Something that cannot be taken back. `run` rejects when it could not be done. */
 export interface Question {
@@ -15,8 +14,7 @@ export interface Question {
 
 export const FOREVER = 'What is replaced cannot be brought back. Export it first if you might want it.'
 
-export const summary = (save: Pick<Backup, 'progress' | 'bytes'> | DeviceSave) =>
-  `${save.progress?.label ?? 'Just started'}, ${size('bytes' in save ? save.bytes : bytesOf(save.text))}`
+export const summary = ({ progress, bytes }: Pick<Backup, 'progress' | 'bytes'>) => `${progress?.label ?? 'Just started'}, ${size(bytes)}`
 
 /** What a file holds, before any of it is on this device. */
 export const Incoming = ({ label, onCancel, children }: { label: string; onCancel(): void; children: ReactNode }) => (

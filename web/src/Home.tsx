@@ -5,7 +5,7 @@ import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { focusOn } from './focus'
 import { paths } from './router'
-import { ago, type Standings } from './standing'
+import { ago, inBrief, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
 
 /** How far a finger has to travel sideways to change the game. */
@@ -63,6 +63,8 @@ export function Home({ game, onSelect, standings }: Props) {
           step(across < 0 ? 1 : -1)
         }}
         onKeyDown={(event) => {
+          // Alt and an arrow is the browser's own way back.
+          if (event.metaKey || event.ctrlKey || event.altKey) return
           // Past the last button on either side is the next game.
           const edge = { ArrowLeft: 'data-entry', ArrowRight: 'data-last' }[event.key]
           if (!edge || !event.currentTarget.querySelector(`[${edge}]`)?.contains(document.activeElement)) return
@@ -94,7 +96,7 @@ export function Home({ game, onSelect, standings }: Props) {
       <ul className="shelf" data-group aria-label="Library">
         {GAMES.map((other) => {
           const standing = standings[other.id]
-          const { progress, lastPlayedAt, copies, light, status, sync } = standing
+          const { progress, lastPlayedAt } = standing
           const played = lastPlayedAt && (
             <span className="played">
               <span>Played </span>
@@ -130,8 +132,7 @@ export function Home({ game, onSelect, standings }: Props) {
                   )}
                 </span>
                 <strong>{other.name}</strong>
-                {/* Two copies that have moved apart say how, instead of when. */}
-                <Light standing={other.locked ? { light: 'off', status: other.locked } : { light, status: copies && copies !== 'synced' ? sync : status }} />
+                <Light standing={other.locked ? { light: 'off', status: other.locked } : inBrief(standing)} />
                 {/* A phone has no room for it on the picture. */}
                 {played}
               </Link>

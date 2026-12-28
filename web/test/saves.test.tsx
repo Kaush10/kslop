@@ -10,6 +10,7 @@ import { allStandings } from '../src/standing'
 vi.hoisted(() => vi.stubGlobal('matchMedia', () => ({ matches: false })))
 
 const guest = { status: 'guest', user: null, games: {} } as const
+const scrolled = vi.fn<(to: string | null | undefined) => void>()
 let root: Root
 const render = (first = GAMES[0]) => act(async () => {
   root.render(<Saves first={first} account={guest} standings={allStandings(guest)} />)
@@ -18,6 +19,11 @@ const render = (first = GAMES[0]) => act(async () => {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.doMock('../src/Preview', () => ({ Preview: () => null }))
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = function () {
+    scrolled(this.closest('li')?.querySelector('strong')?.textContent)
+  }
+  scrolled.mockClear()
   localStorage.clear()
   root = createRoot(document.body.appendChild(document.createElement('div')))
 })
@@ -43,6 +49,8 @@ it('opens the game named by a new history entry while Saves is already mounted',
   await render(GAMES[0])
   await render(GAMES[1])
   expect(document.querySelector('[aria-expanded=true] strong')?.textContent).toBe(GAMES[1]!.name)
+  // Each arrival scrolls to the save it named, not to the one that was open before.
+  expect(scrolled.mock.calls).toEqual([[GAMES[0]!.name], [GAMES[1]!.name]])
 })
 
 it.each(['bundle', 'single'])('keeps the next %s selection when an earlier import finishes refreshing', async (kind) => {

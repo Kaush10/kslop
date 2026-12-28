@@ -4,6 +4,7 @@
 const BUTTONS: [button: number, key: string][] = [
   [0, 'Enter'],
   [1, 'Escape'],
+  [2, 'p'],
   [4, 'PageUp'],
   [5, 'PageDown'],
   [9, '?'],
@@ -58,9 +59,17 @@ function poll(now: number) {
   }
 }
 
-export function start() {
+function start() {
   // A controller can reconnect before the next poll sees it leave. Ignore its wake press either way.
   if (!frame) held.clear()
   for (const pad of controllers()) for (const key of pressed(pad)) held.set(key, Infinity)
   if (!frame) frame = requestAnimationFrame(poll)
 }
+
+// A button already down when a controller connects, or when the player comes back to the page, was not meant for it.
+start()
+addEventListener('gamepadconnected', start)
+addEventListener('pageshow', start)
+document.addEventListener('visibilitychange', start)
+
+export {}

@@ -3,10 +3,6 @@ import { isRecord } from 'kslop/progress'
 import type { Game } from './catalog'
 import { type DeviceSave, parsedDeviceSave } from './standing'
 
-const encoder = new TextEncoder()
-const NON_ASCII = /[^\x00-\x7f]/
-export const bytesOf = (text: string) => (NON_ASCII.test(text) ? encoder.encode(text).length : text.length)
-
 /** Wirt Dash syncs these in this order, each a table by track. */
 export const WIRT_RECORDS = ['best', 'trials', 'tapes', 'scores', 'splits', 'sections'] as const
 const WIRT_RECORD_SET = new Set<string>(WIRT_RECORDS)

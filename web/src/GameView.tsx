@@ -2,12 +2,12 @@ import { useRef, useState } from 'react'
 import { type Game, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
-import { ActionIcon, exact, exportSave } from './export'
+import { ActionIcon, exportSave } from './export'
 import { usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './showcase.css?inline'
-import { ago, type Standing } from './standing'
-import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
+import { exact, type Standing } from './standing'
+import { Hero, Light, Link, Logo, Play, Progress, theme, When } from './ui'
 import { useStrip } from './useStrip'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {
@@ -35,7 +35,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
           <div>
             <dt>Last played</dt>
             <dd>
-              {lastPlayedAt ? <time dateTime={new Date(lastPlayedAt).toISOString()}>{ago(lastPlayedAt)}</time> : 'Not yet'}
+              {lastPlayedAt ? <When time={lastPlayedAt} /> : 'Not yet'}
               <small>{lastPlayedAt && exact(lastPlayedAt)}</small>
             </dd>
           </div>
