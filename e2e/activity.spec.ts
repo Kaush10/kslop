@@ -130,6 +130,31 @@ test('play times age together while the Library stays open', async ({ page }) =>
   await expect(times.first()).toHaveAttribute('datetime', new Date(now).toISOString())
 })
 
+test('longer save and play times do not move the next card on a phone', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'sets its own sizes')
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await signIn(page, newName())
+  await putSave(page, 'nightline-90', { career: { stars: { x: 1 } } })
+  await keep(page, { 'kslop.launched.nightline-90': now })
+  await page.reload({ waitUntil: 'networkidle' })
+  const card = page.locator('.card').first()
+  const layout = async () => {
+    const positions = []
+    for (const width of [320, 360, 390]) {
+      await page.setViewportSize({ width, height: 800 })
+      positions.push(await page.locator('.card, .card > a > .played').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top)))
+    }
+    return positions
+  }
+  await expect(card).toContainText('In cloud just now')
+  const before = await layout()
+  await page.clock.fastForward(12 * 60_000)
+  await expect(card).toContainText('In cloud 12 minutes ago')
+  await expect(card.locator('time:visible')).toHaveText('12 minutes ago')
+  expect(await layout()).toEqual(before)
+})
+
 test('a line on the Library opens that save, or the game when there is none', async ({ page }) => {
   await page.goto(STORE)
   await keep(page, { 'night-shift.set.3': { best: { 1: 41 } } })

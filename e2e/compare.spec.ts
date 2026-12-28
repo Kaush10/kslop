@@ -474,6 +474,7 @@ test('a game’s page says when its save was made, wherever that save is, and no
     await keep(page, { 'kslop.sync.cyberworlds.journey': { userId: null, etag: null, sent: null, deferred: null, savedAt: at, schemaVersion: 1 } })
     await page.reload()
     await expect(save).toHaveText('SaveLocal onlySaved 5 minutes ago')
+    await expect(save.locator('time')).toHaveCSS('font-variant-numeric', 'tabular-nums')
     await expect(save.locator('time')).toHaveAttribute('datetime', new Date(at).toISOString())
     await expect(save.locator('time')).toHaveAttribute('title', exact)
     expect(await layout(), `at ${width}px`).toEqual(before)

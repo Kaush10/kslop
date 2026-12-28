@@ -1,7 +1,7 @@
 import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import type { Game } from './catalog'
 import { cloudText } from './check'
-import { shortcut, usingKeyboard } from './focus'
+import { pageShortcut, usingKeyboard } from './focus'
 import { type DeviceSave, size, type Standing } from './standing'
 import type { Backup } from './sync'
 
@@ -38,7 +38,9 @@ export function against({ game, text, save, savedAt, exportedAt }: Backup, devic
 
 /** Answers keys for one part of the page. The part with the focus goes first, then the others in the order they appeared. */
 export function useKeys(part: () => HTMLElement, answer: (event: KeyboardEvent) => void) {
-  const onKey = useEffectEvent(answer)
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!event.repeat && pageShortcut(event) && !document.querySelector('dialog[open]')) answer(event)
+  })
   useLayoutEffect(() => {
     const node = part()
     // One that answers prevents the default, which stops the rest.
@@ -52,32 +54,33 @@ export function useKeys(part: () => HTMLElement, answer: (event: KeyboardEvent) 
 }
 
 /** What a file holds, before any of it is on this device. */
-export function Incoming({ label, action, onCancel, onImport, disabled, children }: {
+export function Incoming({ label, action, onCancel, onImport, working, disabled, children }: {
   label: string
   action: string
   onCancel(): void
   onImport(): void
+  working: boolean
   disabled?: boolean
   children: ReactNode
 }) {
   const strip = useRef<HTMLElement>(null)
   useKeys(() => strip.current!, (event) => {
-    if (event.key !== 'Escape' || event.repeat || !shortcut(event) || document.querySelector('dialog[open]')) return
+    if (event.key !== 'Escape') return
     event.preventDefault()
-    onCancel()
+    if (!working) onCancel()
   })
   useLayoutEffect(() => {
-    // Its key at the bottom takes focus. On a phone that alone leaves the first games above the screen.
-    strip.current!.scrollIntoView({ block: 'nearest' })
+    // Keep the focused action above the tabs even when the whole review cannot fit.
+    strip.current!.scrollIntoView({ block: 'end' })
   }, [])
   return (
     <section className="strip" aria-label={label} ref={strip}>
       {children}
       <div className="keys">
-        <button className="key" type="button" onClick={onCancel}>
+        <button className="key" type="button" disabled={working} onClick={onCancel}>
           Cancel
         </button>
-        <button className="key main" type="button" autoFocus disabled={disabled} onClick={({ currentTarget }) => {
+        <button className="key main" type="button" autoFocus disabled={working || disabled} onClick={({ currentTarget }) => {
           // Safari needs a focused opener to return to when the player chooses Keep.
           currentTarget.focus({ focusVisible: usingKeyboard })
           onImport()
