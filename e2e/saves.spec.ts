@@ -4,7 +4,7 @@ import { agree, allowConsole, API, expect, expectNoSidewaysScroll, hold, keep, n
 const slot = (page: Page, game: string) => page.locator('button.slot').filter({ hasText: game })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const box = (page: Page) => page.getByRole('tabpanel')
-const said = (page: Page) => page.locator('.inspector').getByRole('status')
+const said = (page: Page) => page.locator('.inspector > .keys').getByRole('status')
 
 async function openSaves(page: Page, hash = '') {
   await page.goto(`${STORE}saves/${hash}`)
@@ -126,10 +126,58 @@ test.describe('Page Up and Page Down on Saves', () => {
     await expect(page.locator('.playbar .play')).toBeVisible()
     await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
   })
+
+  test('queued and rapid turns wrap without exhausting browser history', async ({ page }) => {
+    const release = await hold(page, /\/nav-/)
+    await openSaves(page)
+    await page.evaluate(() => {
+      for (let i = 0; i < 105; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }))
+    })
+    release()
+    await expectOpen(page, 'Cyberworlds', 'cyberworlds')
+    await expect(slot(page, 'Cyberworlds')).toBeFocused()
+    // Once the keys are loaded, each press arrives separately.
+    for (let i = 0; i < 105; i++) await page.keyboard.press('PageUp')
+    await expectOpen(page, 'NIGHTLINE 90', 'nightline-90')
+  })
+
+  test('a reload immediately after two turns opens the second save', async ({ page }) => {
+    await openSaves(page, '#nightline-90')
+    await page.waitForLoadState('networkidle')
+    await page.keyboard.press('PageDown')
+    await page.keyboard.press('PageDown')
+    await page.reload()
+    await expectOpen(page, 'Fuh You Dev Tycoon', 'fuhdev')
+  })
+
+  test('a later slot choice wins over a delayed turn or page', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const nav = await hold(page, /\/nav-/)
+    const support = await hold(page, /\/Support-/)
+    await openSaves(page)
+    await slot(page, 'Fuh You Dev Tycoon').focus()
+    await page.keyboard.press('PageDown')
+    await page.keyboard.press('Enter')
+    nav()
+    await page.waitForLoadState('networkidle')
+    await expectOpen(page, 'Fuh You Dev Tycoon', 'fuhdev')
+
+    const request = page.waitForRequest(/\/Support-/)
+    await page.getByRole('navigation').getByRole('link', { name: 'Support' }).click()
+    const chunk = await request
+    await page.keyboard.press('PageDown')
+    await expectOpen(page, 'Wirt Dash', 'wirt-dash')
+    support()
+    await page.evaluate(async (url) => { await import(url) }, chunk.url())
+    await expectOpen(page, 'Wirt Dash', 'wirt-dash')
+  })
 })
 
 test('the address names the save that was chosen, for a reload, a sign-in, a typed address and Back', async ({ page }) => {
   await openSaves(page)
+  const signIn = page.getByRole('link', { name: 'Use a test account' })
+  await slot(page, 'NIGHTLINE 90').click()
+  await expect(signIn).toHaveAttribute('href', new RegExp(`${encodeURIComponent('/saves/#nightline-90')}$`))
   await slot(page, 'Cyberworlds').click()
   await expectOpen(page, 'Cyberworlds', 'cyberworlds')
   await page.reload()
@@ -142,16 +190,34 @@ test('the address names the save that was chosen, for a reload, a sign-in, a typ
   await page.getByRole('link', { name: 'Sign in', exact: true }).click()
   await expectOpen(page, 'Wirt Dash', 'wirt-dash')
   expect(await page.evaluate(() => history.length)).toBe(visited)
-  await expect(page.getByRole('link', { name: 'Use a test account' })).toHaveAttribute('href', new RegExp(`${encodeURIComponent('/saves/#wirt-dash')}$`))
+  await expect(signIn).toHaveAttribute('href', new RegExp(`${encodeURIComponent('/saves/#wirt-dash')}$`))
   // The page was opened on this one, so its name alone does not say that it is wanted again.
-  await page.evaluate(() => void (location.hash = '#cyberworlds'))
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.evaluate(() => {
+    scrollTo(0, 0)
+    location.hash = '#cyberworlds'
+  })
   await expectOpen(page, 'Cyberworlds', 'cyberworlds')
+  await expect(page.getByRole('tab', { selected: true })).toBeInViewport()
 
   await slot(page, 'Fuh You Dev Tycoon').click()
   await page.getByRole('region', { name: 'Recent activity' }).getByRole('link', { name: 'NIGHTLINE 90' }).click()
   await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
   await page.goBack()
   await expectOpen(page, 'Fuh You Dev Tycoon', 'fuhdev')
+})
+
+test('closing Shortcuts returns to the slot if a new account removed the opener', async ({ page }) => {
+  await openSaves(page, '#fuhdev')
+  await button(page, 'Import JSON').focus()
+  await page.keyboard.press('?')
+  await expect(button(page, 'Close')).toBeFocused()
+  const next = newName()
+  await page.request.get(`${API}/auth/mock/start?as=${next}`, { maxRedirects: 0 })
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(page.locator('.account h2')).toHaveText(next)
+  await page.keyboard.press('Escape')
+  await expect(slot(page, 'Fuh You Dev Tycoon')).toBeFocused()
 })
 
 type Copies = { copies: { text: string; settle(ok: boolean): void }[] }
@@ -189,7 +255,7 @@ test.describe('Copy JSON', () => {
       await page.goto('about:blank')
       await openSaves(page, '#cyberworlds')
       await expect(copy).toBeEnabled()
-      await expect(said(page)).toHaveCount(0)
+      await expect(said(page)).toBeEmpty()
       const before = await layout()
 
       await copy.click()
@@ -198,7 +264,7 @@ test.describe('Copy JSON', () => {
       // A key takes a moment to come back up.
       await expect.poll(layout, `at ${width}px`).toEqual(before)
       await copy.press('Enter')
-      await expect(said(page)).toHaveCount(0)
+      await expect(said(page)).toBeEmpty()
       await settle(page, true)
       await expect(said(page)).toHaveText('Copied.')
       await expect(copy).toBeFocused()
@@ -275,6 +341,7 @@ test.describe('Copy JSON', () => {
     // The focus stays for a save on its way, and a press before it is here does nothing.
     await slot(page, 'Cyberworlds').click()
     await copy.focus()
+    await expect(box(page)).toHaveAttribute('aria-busy', 'true')
     await expect(copy).toBeDisabled()
     await page.keyboard.press('Enter')
     release()
@@ -288,11 +355,73 @@ test.describe('Copy JSON', () => {
     await page.route(`${API}/api/saves/cyberworlds`, (route) => route.abort())
     await page.reload()
     await expect(box(page)).toHaveText('This save could not be read. Check your connection, then open it again.')
+    await expect(box(page)).toHaveAttribute('aria-busy', 'false')
     await expect(copy).toBeDisabled()
     await copy.focus()
     await page.keyboard.press('Enter')
     expect(await copies(page)).toEqual([])
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
+
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.evaluate(() => dispatchEvent(new Event('online')))
+    await expect(copy).toBeEnabled()
+    await expect(box(page)).toContainText('"awakened": true')
+  })
+
+  test('a change to the other copy keeps the result without pulling focus back to it', async ({ page }) => {
+    await page.addInitScript(fakeClipboard)
+    await signIn(page, newName())
+    await putSave(page, 'cyberworlds', CYBERWORLDS)
+    await openSaves(page, '#cyberworlds')
+    await button(page, 'Copy JSON').click()
+    await keep(page, { 'cyberworlds.journey': { zenith: { awakened: false } } })
+    await page.evaluate(() => dispatchEvent(new Event('online')))
+    await expect(button(page, 'See changes')).toBeVisible()
+    await button(page, 'Import bundle').focus()
+    await page.evaluate(() => scrollTo(0, 0))
+    await settle(page, true)
+    await expect(said(page)).toHaveText('Copied.')
+    expect(await page.evaluate(() => scrollY)).toBe(0)
+  })
+
+  test('a matching device save can supply a cloud read before it fails', async ({ page }) => {
+    await signIn(page, newName())
+    await putSave(page, 'cyberworlds', CYBERWORLDS)
+    const url = `${API}/api/saves/cyberworlds`
+    let fail!: () => void
+    const pending = new Promise<void>((resolve) => { fail = resolve })
+    await page.route(url, async (route) => {
+      await pending
+      await route.abort('internetdisconnected')
+    })
+    const started = page.waitForRequest(url)
+    await openSaves(page, '#cyberworlds')
+    await started
+    await keep(page, { 'cyberworlds.journey': CYBERWORLDS })
+    await page.evaluate(() => dispatchEvent(new StorageEvent('storage', { key: 'cyberworlds.journey' })))
+    await expect(slot(page, 'Cyberworlds')).toContainText('Synced')
+    await expect(box(page)).toContainText('"awakened": true')
+    fail()
+    await page.waitForLoadState('networkidle')
+    await expect(button(page, 'Copy JSON')).toBeEnabled()
+  })
+
+  test('a repeated failure updates the existing live region above the phone tabs', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+    await page.goto(STORE)
+    await keepThree(page)
+    await openSaves(page, '#cyberworlds')
+    const copy = button(page, 'Copy JSON')
+    const line = await said(page).elementHandle()
+    await copy.press('Enter')
+    await expect(said(page)).toHaveText('Could not copy.')
+    await copy.evaluate((node) => scrollBy(0, node.getBoundingClientRect().bottom - 480))
+    await page.keyboard.press('Enter')
+    expect(await line.textContent()).toBe('Could not copy.')
+    await expect(copy).toBeInViewport({ ratio: 1 })
+    const { y, height } = (await said(page).boundingBox())!
+    expect(y + height).toBeLessThanOrEqual((await page.getByRole('navigation').boundingBox())!.y)
   })
 
   test('says nothing about a copy the player has moved on from', async ({ page }) => {
@@ -311,13 +440,13 @@ test.describe('Copy JSON', () => {
     await side(/^This device/).click()
     await expect(box(page)).toContainText('false')
     await settle(page, true)
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
     await copy.click()
     await side(/^Cloud/).click()
     await side(/^This device/).click()
     await expect(copy).toBeEnabled()
     await settle(page, false)
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
 
     // To another game.
     await copy.focus()
@@ -325,14 +454,14 @@ test.describe('Copy JSON', () => {
     await page.keyboard.press('PageUp')
     await expect(slot(page, 'NIGHTLINE 90')).toHaveAttribute('aria-expanded', 'true')
     await settle(page, true)
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
 
     // Of two presses, the last has the say.
     await expect(copy).toBeEnabled()
     await copy.click()
     await copy.click()
     await settle(page, false, -2)
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
     await settle(page, true)
     await expect(said(page)).toHaveText('Copied.')
     expect((await copies(page)).map((text) => JSON.parse(text))).toEqual([CYBERWORLDS, here, here, NIGHTLINE, NIGHTLINE])
@@ -341,7 +470,7 @@ test.describe('Copy JSON', () => {
     await keep(page, { nightline90: { version: 2 } })
     await page.evaluate(() => dispatchEvent(new Event('online')))
     await expect(box(page)).toContainText('"version": 2')
-    await expect(said(page)).toHaveCount(0)
+    await expect(said(page)).toBeEmpty()
   })
 
   test('reaches the real clipboard, and says so when the browser has none', async ({ page, context, browserName }) => {

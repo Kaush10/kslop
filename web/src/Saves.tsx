@@ -9,33 +9,31 @@ import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
 import { ActionKey, preferred, readSave, savedGames, type Side, useExport, useExportAll } from './export'
 import { restorePointerFocus } from './dialog'
-import { focusOn, pageShortcut, shortcut, usingKeyboard } from './focus'
+import { discardKeys, focusOn, pageShortcut, shortcut, usingKeyboard } from './focus'
 import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
 import google from './logos/google.svg'
-import { leaving, paths, type Route } from './router'
+import { leaving, paths, selectSave, type Route } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
 import { importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
 import { Avatar, Light, theme, When } from './ui'
 
 export function Saves({ route, account, standings }: { route: Extract<Route, { view: 'saves' }>; account: Account; standings: Standings }) {
-  const [open, setOpen] = useState(() => route.game ?? savedGames(standings)[0] ?? GAMES[0]!)
-  const [arrived, setArrived] = useState(route)
-  // Going back can name another game while this page is up.
-  if (route !== arrived) {
-    setArrived(route)
-    if (route.game) setOpen(route.game)
-  }
+  const [first] = useState(() => route.game ?? savedGames(standings)[0] ?? GAMES[0]!)
+  const [choice, setChoice] = useState<{ route: typeof route; game: Game }>()
+  // A selection belongs to this history entry. A new address makes its own choice.
+  const selected = choice?.route === route ? choice.game : route.game
+  const open = selected ?? first
   function choose(game: Game) {
-    // Ahead of the render, for the sign-in links to come back to this save. During Back, the address is already the last page's.
-    if (!leaving) history.replaceState(history.state, '', paths.saveOf(game))
-    flushSync(() => setOpen(game))
+    discardKeys()
+    selectSave(game)
+    flushSync(() => setChoice({ route, game }))
   }
   const list = useRef<HTMLUListElement>(null)
   const [preview, setPreview] = useState<ReactNode>()
 
   useLayoutEffect(() => {
     // The link was to this save, which can be well below the top of the page.
-    if (route.game && !leaving) list.current!.querySelector('.inspector')!.scrollIntoView({ block: 'nearest' })
+    if (route.game && !leaving) reveal(list.current!.querySelector('.inspector'))
   }, [route])
 
   useEffect(() => {
@@ -65,7 +63,7 @@ export function Saves({ route, account, standings }: { route: Extract<Route, { v
       }}
     >
       <Header key={`imports-${account.user?.id}`} user={account.user} standings={standings} />
-      <AccountPanel key={account.user?.id} account={account} />
+      <AccountPanel key={account.user?.id} account={account} path={selected ? paths.saveOf(selected) : paths.saves} />
       <Activity standings={standings} onSaves />
       <ul className="slots" data-group data-panes ref={list}>
         {GAMES.map((game) => (
@@ -105,15 +103,8 @@ interface Notice {
   reviewed?: boolean
 }
 
-const Note = ({ notice }: { notice: Notice | undefined }) =>
-  notice && (
-    <p className={notice.failed ? 'notice' : 'done'} role={notice.failed ? 'alert' : 'status'}>
-      {notice.text}
-    </p>
-  )
-
 function Header({ user, standings }: { user: User | null; standings: Standings }) {
-  const { notice, setNotice, start, dialog, incoming, cancel, fileKey, finish } = useActions(async (file) => {
+  const { message, setNotice, start, dialog, incoming, cancel, fileKey, finish } = useActions(async (file) => {
     const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
     const bundle = await readBundle(file)
     return typeof bundle === 'string' ? bundle : { bundle, Panel }
@@ -125,7 +116,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
       const copies = games.map((game) => `${game.name} (${preferred(standings[game.id])})`)
       setNotice({ text: `Exported ${copies.join(', ')}.` })
     } else {
-      setNotice({ text: 'Could not read every save, so nothing was exported. Try again.', failed: true })
+      setNotice({ text: 'Could not read all saves, so nothing was exported. Try again.', failed: true })
     }
   })
 
@@ -139,7 +130,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
           </ActionKey>
           {fileKey('File with every save', 'Import bundle')}
         </div>
-        <Note notice={notice} />
+        {message}
       </header>
       {incoming && (
         <incoming.Panel
@@ -161,32 +152,30 @@ const ACCOUNT_TEXT: Record<Exclude<Account['status'], 'signed-in'>, [title: stri
   offline: ['Cloud saves are out of reach', 'Games still save on this device. Check your connection, then try again.'],
 }
 
-function AccountPanel({ account: { status, user } }: { account: Account }) {
+function AccountPanel({ account: { status, user }, path }: { account: Account; path: string }) {
   const [logoutFailed, setLogoutFailed] = useState(false)
-  const signInIssue = signInResult()
-  const [title, detail] = user && status === 'signed-in' ? [user.name, user.email] : ACCOUNT_TEXT[status as 'guest']
+  const result = signInResult()
+  const error = logoutFailed
+    ? 'Could not confirm sign-out. Try again.'
+    : status === 'guest' && result && (result === 'cancelled' ? 'You left before finishing. Nothing has changed.' : 'Google sign-in did not finish. Try it again.')
+  const [title, detail] = user ? [user.name, user.email] : ACCOUNT_TEXT[status as 'guest']
   return (
     <section className="account" data-group data-status={status} aria-label="Account">
       <Avatar user={user} />
       <div>
         <h2>{title}</h2>
         <p>{detail}</p>
-        {logoutFailed && <p className="notice" role="alert">Could not confirm sign-out. Try again.</p>}
-        {status === 'guest' && signInIssue && (
-          <p className="notice" role="alert">
-            {signInIssue === 'cancelled' ? 'You left before finishing. Nothing has changed.' : 'Google sign-in did not finish. Try it again.'}
-          </p>
-        )}
+        {error && <p className="notice" role="alert">{error}</p>}
       </div>
       <div className="keys">
         {status === 'guest' && (
           <>
-            <a className="key google" href={signInUrl('google')}>
+            <a className="key google" href={signInUrl('google', path)}>
               <img className="icon" src={google} alt="" />
               Sign in with Google
             </a>
             {import.meta.env.VITE_MOCK_AUTH && (
-              <a className="key" href={signInUrl('mock')}>
+              <a className="key" href={signInUrl('mock', path)}>
                 Use a test account
               </a>
             )}
@@ -201,7 +190,7 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
           </>
         )}
         {status === 'offline' && (
-          <button className="key" type="button" onClick={() => void refresh()}>
+          <button className="key" type="button" onClick={refresh}>
             Try again
           </button>
         )}
@@ -214,9 +203,9 @@ function DeleteAccount({ user }: { user: User }) {
   const { ask, dialog } = useQuestion()
   const remove = () => ask({
     title: 'Permanent account deletion',
-    detail: `Delete the kslop account for ${user.email}? This erases your profile, all cloud saves and play stats, and signs you out everywhere. You can’t undo it.`,
+    detail: `Delete the kslop account for ${user.email}? This permanently erases your profile, all cloud saves and play stats, and signs you out everywhere.`,
     extra: 'Local saves and play history stay in this browser. Your Google account stays intact.',
-    failure: 'Could not confirm deletion. Refresh to check your account before trying again.',
+    failure: 'Could not confirm deletion. Refresh before trying again.',
     keep: 'Keep account',
     act: 'Permanently delete account',
     pendingAct: 'Deleting…',
@@ -312,7 +301,7 @@ function Confirm({ question, onClose }: { question: Question; onClose(): void })
   )
 }
 
-const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Look again, then choose.', failed: true }
+const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Check and try again.', failed: true }
 
 /** Runs what the player chose, and says how it went. `rest` is where the keyboard goes if the key it was on has gone. */
 function useActions<T extends object>(read: (file: File) => Promise<T | string>, rest?: () => HTMLElement | null) {
@@ -322,7 +311,8 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
   const [notice, setNotice] = useState<Notice>()
   const { ask, dialog, asked } = useQuestion()
   // A new file owns its own work, even if the previous import is still refreshing the account.
-  const selection = useRef<{ working?: Promise<void> }>({})
+  const selection = useRef(0)
+  const [working, setWorking] = useState(false)
 
   useEffect(() => {
     // A delete that worked leaves no notice, but may have disabled its own key.
@@ -335,26 +325,28 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
   const returnToFileKey = () => importKey.current?.focus({ focusVisible: usingKeyboard })
 
   /** Asks first when something would be lost. */
-  function start(next: Question, confirm: boolean) {
-    // A second click joins the first. On its own it would find the save just written and call it a change.
-    const selected = selection.current
-    const run = () =>
-      (selected.working ??= next.run().finally(() => {
-        delete selected.working
-      }))
+  async function start(next: Question, confirm: boolean) {
+    if (working) return
     setNotice(undefined)
-    if (confirm) ask({ ...next, run })
-    else void run().catch(() => {
+    if (confirm) return ask(next)
+    const selected = selection.current
+    setWorking(true)
+    try {
+      await next.run()
+    } catch {
       if (selected === selection.current) setNotice({ text: next.failure, failed: true })
-    })
+    } finally {
+      if (selected === selection.current) setWorking(false)
+    }
   }
 
   async function choose(chosen: File) {
-    const selected = (selection.current = {})
+    const selected = ++selection.current
+    setWorking(false)
     // Unmount the previous review, including any unchecked games.
     setIncoming(undefined)
     setNotice(undefined)
-    const result = await read(chosen).catch(() => 'Could not open the file. Check your connection, refresh the page and try again.')
+    const result = await read(chosen).catch(() => 'Could not open the file. Check your connection and refresh.')
     if (selected !== selection.current) return
     if (typeof result === 'string') setNotice({ text: result, failed: true, reviewed: !!incoming })
     else setIncoming(result)
@@ -378,7 +370,7 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
 
   const fileKey = (label: string, action: string) => (
     <>
-      <ActionKey name="import" ref={importKey} data-resume={action} onClick={() => file.current!.click()}>
+      <ActionKey name="import" ref={importKey} data-resume={action} disabled={working && !incoming} onClick={() => file.current!.click()}>
         {action}
       </ActionKey>
       <input
@@ -396,20 +388,30 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
       />
     </>
   )
-  return { notice, setNotice, start, dialog, incoming, cancel, fileKey, finish }
+  const message = notice && (
+    <p className={notice.failed ? 'notice' : 'done'} role={notice.failed ? 'alert' : 'status'}>
+      {notice.text}
+    </p>
+  )
+  return { message, setNotice, start, working, dialog, incoming, cancel, fileKey, finish }
 }
 
 /** Clear stale contents before paint. Ignore downloads that finish after a change of copy. */
-function useRead(read: (() => Promise<ReactNode>) | null, failure: ReactNode, deps: unknown[]) {
+function useRead(read: (() => Promise<ReactNode>) | null, failure: ReactNode, deps: unknown[], account?: Account) {
   const [view, setView] = useState<ReactNode>()
+  const [attempt, retry] = useState(account)
+  // A refreshed session may have a verified local copy even when the cloud version hasn't changed.
+  useLayoutEffect(() => {
+    if (view == null) retry(account)
+  }, [account])
   useLayoutEffect(() => {
     setView(undefined)
     if (!read) return
     let current = true
-    read().catch(() => failure).then((result) => current && setView(result))
+    read().catch(() => null).then((result) => current && setView(result))
     return () => { current = false }
-  }, deps)
-  return view
+  }, [...deps, attempt])
+  return view === null ? failure : view
 }
 
 /** Which copy leads by `by`, and by how much. */
@@ -422,29 +424,35 @@ const longer = (ms: number) => {
   return whole ? `${whole} ${name}${whole === 1 ? '' : 's'} newer` : 'seconds newer'
 }
 
-/** One function for every render, so that a line is brought into view once, as it comes. */
-const reveal = (line: HTMLElement | null) => line?.scrollIntoView({ block: 'nearest' })
+const reveal = (node: Element | null) => node?.scrollIntoView({ block: 'nearest' })
 
 /** Copies the save in the box, once it is there. How that went is about this save alone, however slow the browser is to say. */
 function CopyKey({ side, disabled, text }: { side: Side; disabled: boolean; text: ReactNode }) {
-  const [copied, setCopied] = useState<boolean>()
-  const latest = useRef<object>(undefined)
+  const [receipt, setReceipt] = useState<ReactNode>()
+  const latest = useRef(0)
   useLayoutEffect(() => {
-    latest.current = undefined
-    setCopied(undefined)
+    latest.current++
+    setReceipt(undefined)
   }, [text])
 
   async function copy() {
     if (typeof text !== 'string') return
-    const request = (latest.current = {})
-    setCopied(undefined)
+    const request = ++latest.current
+    const at = scrollY
+    // A missing clipboard can fail synchronously, even twice in a row.
+    flushSync(() => setReceipt(undefined))
     let ok = true
     try {
       await navigator.clipboard.writeText(text)
     } catch {
       ok = false
     }
-    if (request === latest.current) setCopied(ok)
+    if (request !== latest.current) return
+    setReceipt(
+      <span className={ok ? 'done' : 'notice'} ref={at === scrollY ? reveal : undefined}>
+        {ok ? 'Copied.' : 'Could not copy.'}
+      </span>,
+    )
   }
 
   return (
@@ -453,11 +461,7 @@ function CopyKey({ side, disabled, text }: { side: Side; disabled: boolean; text
       <ActionKey name="copy" data-resume={`copy-${side}`} disabled={disabled} aria-disabled={typeof text !== 'string'} onClick={copy}>
         Copy JSON
       </ActionKey>
-      {copied !== undefined && (
-        <p className={copied ? 'done' : 'notice'} role="status" ref={reveal}>
-          {copied ? 'Copied.' : 'Could not copy.'}
-        </p>
-      )}
+      <p role="status">{receipt}</p>
     </>
   )
 }
@@ -482,9 +486,9 @@ function Comparison({ game, standing, text, later, children }: {
     focusOn(toggle.current, { preventScroll: true })
     flushSync(() => setOpen(!open))
     const button = toggle.current!
-    button.closest('.strip')!.scrollIntoView({ block: 'nearest' })
+    reveal(button.closest('.strip'))
     // If the strip is taller than the window, keep the control above the fixed tabs.
-    button.scrollIntoView({ block: 'nearest' })
+    reveal(button)
   })
   useEffect(() => {
     addEventListener('keydown', onKey)
@@ -497,7 +501,7 @@ function Comparison({ game, standing, text, later, children }: {
   }
   const view = useRead(
     open ? compare : null,
-    <p className="notice" role="alert">The two could not be compared. Check your connection, then open this again.</p>,
+    <p className="notice" role="alert">The two could not be compared. Check your connection and try again.</p>,
     [open, etag, text],
   )
 
@@ -549,7 +553,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   useEffect(() => () => lifetime.abort(), [lifetime])
   const tabs = useRef<HTMLDivElement>(null)
   // The copy that was changed is the place to carry on from.
-  const { notice, setNotice, start, dialog, incoming: backup, cancel, fileKey, finish } = useActions(
+  const { message, setNotice, start, working, dialog, incoming: backup, cancel, fileKey, finish } = useActions(
     (file) => readBackup(game, file),
     () => tabs.current!.querySelector<HTMLElement>('[data-entry]'),
   )
@@ -559,7 +563,8 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const by = copies && copies !== 'synced' && device?.savedAt && cloud?.updatedAt ? device.savedAt - cloud.updatedAt : null
   const later = by && copies === (by > 0 ? 'cloud' : 'device') ? null : by
   const saved = cloud?.updatedAt ? `, saved ${ago(cloud.updatedAt)}` : ''
-  const save = side === 'cloud' ? cloud : device
+  const inCloud = side === 'cloud'
+  const save = inCloud ? cloud : device
   const { key: exportKey } = useExport(game, standing, side)
   const elsewhere = user && device?.owner && device.owner !== user.id
 
@@ -567,27 +572,28 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
     save && (() => readSave(game, standing, side)),
     // An element, unlike the save itself, so that it cannot be copied as one.
     <>This save could not be read. Check your connection, then open it again.</>,
-    [side, cloud?.etag, device?.text],
+    [side, inCloud ? cloud?.etag : device?.text],
+    account,
   )
 
   const empty =
-    side === 'device'
+    !inCloud
       ? game.locked
         ? `There is no ${game.name} save in this browser.`
-        : `Play ${game.name} in this browser and its save appears here.`
-      : account.status === 'signed-in'
-        ? 'Nothing here yet. The save goes up by itself once you play signed in.'
+        : `Play ${game.name} in this browser to save here.`
+      : user
+        ? 'Play while signed in to save here automatically.'
         : 'Sign in to see your cloud save.'
 
   const upload = () => {
     const body = uploadBody(game, device!)
-    if (!body) return setNotice({ text: `This save is over ${size(MAX_SAVE_BYTES)}, so it can only stay on this device.`, failed: true })
+    if (!body) return setNotice({ text: `This save exceeds the ${size(MAX_SAVE_BYTES)} cloud limit.`, failed: true })
     start(
       {
         title: cloud ? `Replace the ${game.name} cloud save?` : `Upload another account’s ${game.name} save?`,
         detail: [
-          elsewhere && `The save on this device belongs to another account. Uploading makes it ${user!.name}’s.`,
-          cloud && `This device’s save (${summary(device!)}) takes the place of the cloud one${saved}. ${FOREVER}`,
+          elsewhere && `This save belongs to another account. Uploading makes it ${user!.name}’s.`,
+          cloud && `This device’s save (${summary(device!)}) replaces the cloud save${saved}. ${FOREVER}`,
         ]
           .filter(Boolean)
           .join(' '),
@@ -608,7 +614,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         title: `Replace the ${game.name} save on this device?`,
         keep: 'Keep it',
         act: 'Replace save',
-        detail: device ? `${source} takes the place of the one here: ${summary(device)}. ${elsewhere ? 'That one belongs to another account. ' : ''}${FOREVER}` : '',
+        detail: device ? `${source} replaces this device’s save: ${summary(device)}. ${elsewhere ? 'That one belongs to another account. ' : ''}${FOREVER}` : '',
         failure: backup ? 'Could not import the save. This browser may be out of space.' : 'Could not restore the save. Check your connection and try again.',
         run: () => finish(
           backup ? importBackups([backup], user, standings) : restoreCloud(game, user!, standing, lifetime.signal),
@@ -621,20 +627,20 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   }
 
   const remove = () => {
-    const hasOther = side === 'cloud' ? device : cloud
+    const hasOther = inCloud ? device : cloud
     start(
       {
-        title: `Delete the ${game.name} save ${side === 'cloud' ? 'from the cloud' : 'from this device'}?`,
+        title: `Delete the ${game.name} save ${inCloud ? 'from the cloud' : 'from this device'}?`,
         detail: !hasOther
           ? 'This is the only copy, and it cannot be brought back. Export it first if you might want it.'
-          : side === 'cloud'
-            ? 'The copy on this device stays, and goes back up the next time you play signed in. Your account and play stats stay too.'
-            : 'The cloud copy stays, and comes back the next time you play signed in.',
+          : inCloud
+            ? 'The copy on this device stays and uploads next time you play signed in. Your account and play stats stay too.'
+            : 'The cloud copy returns next time you play signed in.',
         keep: 'Keep it',
         act: 'Delete save',
         failure: 'Could not confirm deletion. Check your connection and try again.',
         async run() {
-          if (side === 'cloud') return deleteSave(game.id, user!.id, cloud!.etag)
+          if (inCloud) return deleteSave(game.id, user!.id, cloud!.etag)
           if (unchanged(game, device)) writeDevice([game.saveKey, noteKey(noteName(game))].flat().map((key) => [key, null]))
           else setNotice(MOVED)
           await refresh()
@@ -689,6 +695,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         className="json"
         data-empty={!save || undefined}
         role="tabpanel"
+        aria-busy={!!save && text === undefined}
         data-resume="contents"
         aria-label="Save contents"
         tabIndex={0}
@@ -698,7 +705,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       </pre>
       {backup ? (
         // Its own element, so that its key takes the focus when it replaces the sync controls.
-        <Incoming key="import" label="Save to import" onCancel={cancel} onImport={replace} action="Import save">
+        <Incoming label="Save to import" onCancel={cancel} onImport={replace} action="Import save">
           <div>
             <strong>{summary(backup)}</strong>
             <p className="file">{backup.name}</p>
@@ -717,7 +724,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         </Incoming>
       ) : (
         (canUpload || canRestore) && (
-          <section key="sync" className="strip" aria-label="Sync">
+          <section className="strip" aria-label="Sync">
             <p>
               {!canRestore
                 ? 'This save is only on this device.'
@@ -740,13 +747,13 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           </section>
         )
       )}
-      <Note notice={notice} />
+      {message}
       <div className="keys">
         {exportKey}
         <CopyKey side={side} disabled={!save} text={text} />
         {fileKey(`${game.name} save file`, 'Import JSON')}
-        <ActionKey name="delete" data-resume={`delete-${side}`} disabled={!save} onClick={remove}>
-          {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}
+        <ActionKey name="delete" data-resume={`delete-${side}`} disabled={!save || working} onClick={remove}>
+          {inCloud ? 'Delete cloud save' : 'Delete from this device'}
         </ActionKey>
       </div>
       {dialog}

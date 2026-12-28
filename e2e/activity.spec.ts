@@ -107,8 +107,27 @@ test('the Spotlight and the cards have the exact time a game was played, under t
       return document.elementFromPoint(left + width / 2, top + height / 2) === node
     })).toBe(true)
   }
-  await expect(card('Cyberworlds').getByRole('link').first()).toHaveAccessibleName(/Played 3 hours ago/)
+  const link = card('Cyberworlds').getByRole('link').first()
+  await expect(link).toHaveAccessibleName(/Played 3 hours ago/)
+  if (!isMobile) {
+    // On a narrow shelf only the time fits on the picture.
+    await page.setViewportSize({ width: 1100, height: 800 })
+    await expect(link).toHaveAccessibleName(/Played 3 hours ago/)
+  }
   await expect(card('NIGHTLINE 90').locator('time')).toHaveCount(0)
+})
+
+test('play times age together while the Library stays open', async ({ page }) => {
+  const now = at(28, 12)
+  await page.clock.install({ time: now })
+  await page.goto(STORE)
+  await keep(page, { 'kslop.launched.fuhdev': now })
+  await page.reload({ waitUntil: 'networkidle' })
+  const times = page.locator('time:visible')
+  await expect(times).toHaveText(['just now', 'just now', 'just now'])
+  await page.clock.fastForward(120_000)
+  await expect(times).toHaveText(['2 minutes ago', '2 minutes ago', '2 minutes ago'])
+  await expect(times.first()).toHaveAttribute('datetime', new Date(now).toISOString())
 })
 
 test('a line on the Library opens that save, or the game when there is none', async ({ page }) => {

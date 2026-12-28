@@ -1306,7 +1306,7 @@ test.describe('a controller', () => {
     await press(page, A)
     await press(page, RIGHT)
     await press(page, A)
-    await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+    await expect(page.getByRole('status').filter({ hasText: 'Imported' })).toHaveText('Imported to this device: Cyberworlds.')
     await expect(button('Import bundle')).toBeFocused()
     expect(await page.evaluate(() => [localStorage.getItem('cyberworlds.journey'), localStorage.getItem('fuhdev.ride.v1')])).toEqual([JSON.stringify(journey('zenith', 'forge')), null])
   })
