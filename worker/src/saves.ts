@@ -184,13 +184,17 @@ export async function putSave(request: Request, db: D1Database, sessionId: strin
   return json(info satisfies SaveInfo)
 }
 
-export async function deleteSave(request: Request, db: D1Database, userId: string, gameId: GameId): Promise<Response> {
+export async function deleteSave(request: Request, db: D1Database, sessionId: string, gameId: GameId): Promise<Response> {
   const expected = request.headers.get('If-Match')
-  const result = await db
-    .prepare('DELETE FROM game_saves WHERE user_id = ? AND game_id = ? AND (? IS NULL OR etag = ?)')
-    .bind(userId, gameId, expected, matchTag(expected))
-    .run()
-  if (expected !== null && !result.meta.changes) throw new HttpError(409, { error: 'conflict' })
+  const now = Date.now()
+  const owner = 'SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?'
+  const [session, result] = await db.batch([
+    db.prepare(owner).bind(sessionId, now),
+    db.prepare(`DELETE FROM game_saves WHERE user_id = (${owner}) AND game_id = ? AND (? IS NULL OR etag = ?)`)
+      .bind(sessionId, now, gameId, expected, matchTag(expected)),
+  ])
+  if (!session!.results.length) throw new HttpError(401, { error: 'signed_out' })
+  if (expected !== null && !result!.meta.changes) throw new HttpError(409, { error: 'conflict' })
   return new Response(null, { status: 204 })
 }
 

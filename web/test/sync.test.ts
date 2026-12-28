@@ -1,6 +1,6 @@
 import { noteKey } from 'kslop/storage'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { currentUser, refresh } from '../src/account'
+import { currentUser, getAccount, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
 import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
@@ -91,6 +91,18 @@ it('stops both an import and an upload when only the owner changed', async () =>
   expect(await importBackups([{ game, save: { forge: { act: 2 } }, bytes: 20, progress: null }], user, shown)).toBe(false)
   expect(send.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
   expect(files.get('cyberworlds.journey')).toBe(device.text)
+})
+
+it('drops a comparison when an import replaces only the sync note', async () => {
+  const key = noteKey('cyberworlds.journey')
+  files.set('cyberworlds.journey', JSON.stringify(journey))
+  files.set(key, JSON.stringify({ userId: user.id, etag: 'a'.repeat(43), schemaVersion: 1 }))
+  const save = { ...cloud, etag: 'a'.repeat(43) }
+  send.mockResolvedValueOnce(Response.json({ authenticated: true, user, games: [{ gameId: game.id, save, stats: null }] }))
+  await refresh()
+  expect(standing(game, getAccount()).sync).toBe('Local newer')
+  files.set(key, JSON.stringify({ userId: user.id, etag: null, schemaVersion: 1 }))
+  expect(standing(game, getAccount()).copies).toBeUndefined()
 })
 
 it('does not relabel a newer schema when an upload of the same payload finishes late', async () => {

@@ -104,7 +104,11 @@ export function App() {
     // Nothing runs until a controller is there, and it stops when the last one goes.
     const onGamepad = () => void import('./gamepad').then(({ start }) => start()).catch(() => {})
     addEventListener('gamepadconnected', onGamepad)
-    if (navigator.getGamepads().some(Boolean)) onGamepad()
+    try {
+      if (navigator.getGamepads?.().some(Boolean)) onGamepad()
+    } catch {
+      // Permissions Policy can block controller access.
+    }
     return () => removeEventListener('gamepadconnected', onGamepad)
   }, [])
 

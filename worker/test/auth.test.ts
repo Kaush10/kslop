@@ -131,6 +131,15 @@ describe('a sign-in that does not check out', () => {
     await expectRefused(browser, response, `${SITE}/kslop/?signin=failed`)
   })
 
+  it('checks the return origin again if the allowlist changes during sign-in', async () => {
+    const browser = new Browser()
+    const consent = await start(browser)
+    const home = 'https://new.example.test'
+    browser.vars.ALLOWED_ORIGINS = home
+    const response = await browser.visit(`/auth/google/callback?error=access_denied&state=${consent.get('state')}`)
+    expect(response.headers.get('Location')).toBe(`${home}/kslop/?signin=failed`)
+  })
+
   it('refuses when the PKCE verifier does not match', async () => {
     const browser = new Browser()
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})

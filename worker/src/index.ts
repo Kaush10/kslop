@@ -37,12 +37,12 @@ async function route(request: Request, config: Config): Promise<Response> {
   if (!userId || ((deletingAccount || expectedUser !== null) && expectedUser !== userId)) {
     throw new HttpError(401, { error: 'signed_out' })
   }
-  if (deletingAccount) return (await rateLimit(DB, 'writes', userId)) ?? deleteAccount(config, userId)
+  if (deletingAccount) return (await rateLimit(DB, 'writes', userId)) ?? deleteAccount(config, userId, sid)
   if (rawId === undefined) throw new HttpError(404, { error: 'not_found' })
   const gameId = parseGameId(rawId)
   const writes: Record<string, () => Promise<Response>> = {
     'PUT saves': () => putSave(request, DB, sid, gameId),
-    'DELETE saves': () => deleteSave(request, DB, userId, gameId),
+    'DELETE saves': () => deleteSave(request, DB, sid, gameId),
     'POST stats': () => postStats(request, DB, sid, gameId),
   }
   const write = writes[`${request.method} ${kind}`]

@@ -130,6 +130,17 @@ describe('cloud saves', () => {
     expect(await (await player.send('/api/saves')).json()).toEqual({ games: [] })
   })
 
+  it.each(['/api/saves/fuhdev', '/api/account'])('preserves data when logout wins the race with DELETE %s', async (path) => {
+    const tag = await etagOf(await put(player, 'fuhdev', { level: 1 }))
+    const id = await env.DB.prepare('SELECT id FROM users').first<string>('id')
+    // Revoke the session between the initial account lookup and the deletion.
+    await env.DB.prepare('CREATE TRIGGER logout AFTER UPDATE ON rate_limits BEGIN DELETE FROM sessions; END').run()
+    const headers = { 'X-Kslop-User': id!, 'If-Match': `"${tag}"` }
+    const response = await player.send(path, { method: 'DELETE', headers })
+    expect(response.status).toBe(401)
+    expect(await env.DB.prepare('SELECT etag FROM game_saves').first('etag')).toBe(tag)
+  })
+
   it('keeps players apart', async () => {
     const other = new Browser()
     vi.restoreAllMocks()
