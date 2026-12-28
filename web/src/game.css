@@ -62,6 +62,17 @@
   white-space: normal;
 }
 
+/* Reserve a second line for the exact date, including the longer WebKit time separator. */
+.playbar dl > :first-child {
+  container-type: inline-size;
+}
+
+@container (width < 165px) {
+  .playbar small {
+    min-height: 2lh;
+  }
+}
+
 .playbar dd {
   font-weight: 600;
   white-space: nowrap;
@@ -139,28 +150,15 @@
   margin-bottom: 14px;
 }
 
-.controls table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
 .controls th,
 .controls td {
   width: 25%;
   height: 48px;
   padding: 6px 16px 6px 0;
-  border-bottom: 1px solid var(--line);
-  text-align: left;
+}
+
+.controls td {
   font-weight: 450;
-}
-
-.controls thead th {
-  color: var(--ash);
-  font-size: 14px;
-}
-
-.controls tbody th {
-  font-weight: 600;
 }
 
 .controls kbd + kbd {
@@ -171,8 +169,10 @@
   color: var(--slate);
 }
 
-.segments {
-  display: none;
+@media (width > 640px) {
+  .controls .segments {
+    display: none;
+  }
 }
 
 /* Half the width each, so that either is easy to hit and the names keep their places from game to game. */
@@ -288,26 +288,12 @@
   .segments {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 4px;
-    padding: 4px;
     margin-bottom: 8px;
-    border-radius: 8px;
-    background: var(--graphite);
-    box-shadow: inset 0 0 0 1px var(--line);
+    padding: 4px;
   }
 
   .segments button {
     min-height: 44px;
-    border-radius: 5px;
-    color: var(--ash);
-    font-weight: 600;
-    text-align: center;
-  }
-
-  .segments [aria-pressed='true'] {
-    background: var(--raised);
-    box-shadow: inset 0 1px #ffffff1f;
-    color: var(--bone);
   }
 
   .controls thead {

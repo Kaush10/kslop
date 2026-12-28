@@ -1,15 +1,15 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh, useAccount } from './account'
 import { lastPlayed } from './Activity'
 import { GAMES } from './catalog'
-import { focusOn, gamepads, listenForKeys, preloadNav, usingKeyboard } from './focus'
+import { discardKeys, focusOn, gamepads, listenForKeys, preloadNav, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
 import { back, lastLink, paths, useRoute } from './router'
 import type { Shortcuts as ShortcutsSheet } from './Shortcuts'
 import { allStandings, standingKeys, type Standings } from './standing'
-import { Icon, Link } from './ui'
+import { Avatar, Icon, Link } from './ui'
 
 const TABS = [
   ['home', 'Library', 'library'],
@@ -48,10 +48,14 @@ export function App() {
     dialog.current!.showModal()
   }
 
+  const onBack = useEffectEvent(() => pending.current ? cancel() : route.view !== 'home' && back())
+
   useEffect(() => {
     void refresh()
     const controller = new AbortController()
     const options = { signal: controller.signal }
+    addEventListener('focusin', cancel, options)
+    listenForKeys(onBack, showShortcuts, controller.signal)
     // A player comes back from a game to this same page, with a newer save.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void refresh()
@@ -81,24 +85,18 @@ export function App() {
     addEventListener('gamepadconnected', onGamepad, options)
     if (gamepads().some(Boolean)) onGamepad()
     return () => {
+      cancel()
+      discardKeys()
       clearTimeout(timer)
       controller.abort()
     }
   }, [])
 
-  useEffect(() => {
-    // A change of focus or page supersedes a sheet that has not arrived yet.
-    addEventListener('focusin', cancel)
-    const stop = listenForKeys(() => pending.current ? cancel() : route.view !== 'home' && back(), showShortcuts)
-    return () => {
-      cancel()
-      removeEventListener('focusin', cancel)
-      stop()
-    }
-  }, [route])
-
   const arrived = useRef(false)
   useEffect(() => {
+    // Pending shortcuts and navigation belong to the page that received them.
+    cancel()
+    discardKeys()
     document.title =
       route.view === 'game'
         ? `${route.game.name} on kslop`
@@ -237,7 +235,7 @@ function TopBar({ view, account: { status, user }, standings }: { view: string; 
       <Link className="me" to={paths.saves}>
         {user ? (
           <>
-            {user.avatarUrl ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{user.name.slice(0, 1)}</span>}
+            <Avatar user={user} />
             {user.name}
           </>
         ) : (

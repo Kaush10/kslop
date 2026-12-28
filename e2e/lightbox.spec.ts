@@ -1,5 +1,5 @@
 import type { Page, TestInfo } from '@playwright/test'
-import { allowConsole, expect, expectNoSidewaysScroll, shifted, STORE, test, watchShifts } from './player'
+import { allowConsole, expect, expectNoSidewaysScroll, hold, shifted, STORE, test, watchShifts } from './player'
 
 const CAPTIONS = [
   'Yelling down the aisle of the 22 Illini',
@@ -429,6 +429,21 @@ test.describe('from the keyboard', () => {
     await expectFrame(page, 3)
   })
 
+  test('Enter opens the frame on screen at the press, even if the reel moves while loading', async ({ page }) => {
+    const release = await hold(page, CHUNK)
+    await openGame(page)
+    const loading = page.waitForRequest(CHUNK)
+    await trigger(page).press('End')
+    await trigger(page).press('Enter')
+    await loading
+    await page.locator('.reel').evaluate((reel) => reel.scrollTo({ left: 0, behavior: 'instant' }))
+    await expectReel(page, 0)
+    release()
+    await expectFrame(page, 3)
+    await page.keyboard.press('Escape')
+    await expectReel(page, 3)
+  })
+
   test('closing before a scroll event keeps the picture already on screen', async ({ page }) => {
     await openGame(page)
     await trigger(page).press('Enter')
@@ -512,6 +527,10 @@ test.describe('from the keyboard', () => {
       if (action === 'move on') {
         await page.keyboard.press('ArrowRight')
         await expect(thumb(page, 0)).toBeFocused()
+        // Naming another picture after leaving the trigger must not revive the cancelled opening.
+        await page.keyboard.press('End')
+        await expect(thumb(page, 3)).toBeFocused()
+        await page.keyboard.press('Home')
         await page.keyboard.press('ArrowLeft')
         await expect(trigger(page)).toBeFocused()
       } else {

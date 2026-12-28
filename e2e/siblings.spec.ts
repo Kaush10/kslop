@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { agree, allowConsole, API, expect, expectNoSidewaysScroll, hold, keep, newName, signIn, STORE, test } from './player'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, hold, keep, newName, postStats, signIn, STORE, test } from './player'
 
 const beside = (page: Page, way: 'Previous' | 'Next') => page.getByRole('navigation', { name: 'More games' }).getByRole('link', { name: `${way} game` })
 const play = (page: Page) => page.locator('.playbar .play')
@@ -25,17 +25,21 @@ test('the foot of a game says how the saves either side stand, and keeps its hei
   await signIn(page, newName())
   await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { stars: { 'hub-0': 1 } } })
   await keep(page, { 'fuhdev.ride.v1': { route: 2 } })
-  for (const width of isMobile ? [undefined] : [1440, 320]) {
+  await postStats(page, 'cyberworlds', { label: '2 of 7 worlds' })
+  for (const width of isMobile ? [undefined] : [1440, 390, 375, 360, 359, 320]) {
     if (width) await page.setViewportSize({ width, height: 900 })
     const answer = await hold(page, `${API}/auth/session?*`)
     await page.goto(`${STORE}games/cyberworlds/`)
     const lights = page.locator('.siblings .light')
     await expect(lights).toHaveText(['Checking', 'Checking'])
+    await page.evaluate(() => document.fonts.ready)
     const before = await page.locator('.siblings').boundingBox()
     answer()
     await expect(lights).toHaveText(['Synced', 'Local only'])
     expect(await lights.evaluateAll((all) => all.map((light) => (light as HTMLElement).dataset.light))).toEqual(['on', 'warn'])
-    expect(await page.locator('.siblings').boundingBox()).toEqual(before)
+    await expect(beside(page, 'Previous')).toHaveAccessibleName('Previous game NIGHTLINE 90 Synced')
+    await expect(beside(page, 'Next')).toHaveAccessibleName('Next game Fuh You Dev Tycoon Local only')
+    expect(await page.locator('.siblings').boundingBox(), String(width)).toEqual(before)
     await page.unrouteAll({ behavior: 'wait' })
     await page.locator('.siblings').scrollIntoViewIfNeeded()
     await page.screenshot({ path: `test-results/screens/siblings-${width ?? 'own'}-${info.project.name}.png`, scale: 'device' })

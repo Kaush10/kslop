@@ -301,13 +301,23 @@ test('progress on another device moves the spotlight when the account arrives, u
   }
 })
 
-test('Cyberworlds is locked, says why, and links nowhere', async ({ page }) => {
+test('Cyberworlds is locked, says why, and links nowhere', async ({ page, isMobile }) => {
   await page.goto(STORE)
   await expect(card(page, 'Cyberworlds')).toContainText('Rebuilding in UE5')
   await page.goto(`${STORE}games/cyberworlds/`)
   const locked = page.getByRole('button', { name: 'Cyberworlds is locked. Rebuilding in UE5' })
   await expect(locked).toHaveText('Rebuilding in UE5')
-  await locked.click({ force: true })
+  if (isMobile) await locked.tap({ force: true })
+  else {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await locked.hover()
+    const shadow = () => locked.evaluate((button) => getComputedStyle(button).boxShadow)
+    const resting = await shadow()
+    await page.mouse.down()
+    const pressed = await shadow()
+    await page.mouse.up()
+    expect(pressed).toBe(resting)
+  }
   await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
   await expect(page.getByRole('heading', { name: 'Controls' })).toHaveCount(0)
   expect(await page.locator('a[href*="kaushrajesh.com/cyberworlds"]').count()).toBe(0)

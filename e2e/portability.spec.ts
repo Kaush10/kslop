@@ -111,6 +111,8 @@ test('an import over a save asks first, keeps this device’s settings and leave
   await expectNoSidewaysScroll(page)
   await confirm.getByRole('button', { name: 'Keep it' }).click()
   await expect(confirm).toHaveCount(0)
+  await expect(button(page, 'Import save')).toBeFocused()
+  await expect(button(page, 'Import save')).toHaveCSS('outline-style', 'none')
   expect(await stored(page, 'nightline90')).toEqual(DEVICE)
 
   await button(page, 'Import save').click()
@@ -782,12 +784,29 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
 })
 
-test('a click or a tap that ends a review goes back to Import bundle, without a ring', async ({ page }) => {
+test('a replacement cannot be cancelled after the write while the account refreshes', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  await choose(page, progress(2))
+  await button(page, 'Import save').click()
+  const release = await hold(page, `${API}/auth/session?*`)
+  await button(page, 'Replace save').click()
+  expect(await stored(page, 'nightline90')).toMatchObject(progress(2))
+  await page.keyboard.press('Escape')
+  await expect(button(page, 'Keep it')).toBeDisabled()
+  release()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(tab(page, /This device/)).toBeFocused()
+})
+
+test('a click or a tap that ends a review goes back to Import bundle, without a ring', async ({ page, isMobile }) => {
+  const press = (name: string) => isMobile ? button(page, name).tap() : button(page, name).click()
   await page.goto(STORE)
   await open(page, 'nightline-90')
   offerFile(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
   const review = async () => {
-    await button(page, 'Import bundle').click()
+    await press('Import bundle')
     await expect(button(page, 'Import 2 saves')).toBeFocused()
   }
   const back = async () => {
@@ -796,16 +815,16 @@ test('a click or a tap that ends a review goes back to Import bundle, without a 
     await expect(button(page, 'Import bundle')).toHaveCSS('outline-style', 'none')
   }
   await review()
-  await button(page, 'Cancel').click()
+  await press('Cancel')
   await back()
   // Nothing is in the way the first time. The second asks first.
   await review()
-  await button(page, 'Import 2 saves').click()
+  await press('Import 2 saves')
   await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
   await back()
   await review()
-  await button(page, 'Import 2 saves').click()
-  await button(page, 'Replace saves').click()
+  await press('Import 2 saves')
+  await press('Replace saves')
   await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
   await back()
   // A file that cannot be read closes the one before it.
@@ -1049,8 +1068,9 @@ test('selective multi-game bundle import rolls back multi-key saves atomically o
   await pick(page, 'Cyberworlds').click()
   await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
   await button(page, 'Import 2 saves').click()
-  await button(page, 'Replace save').click()
+  await button(page, 'Replace save').press('Enter')
   await expect(page.getByRole('alert')).toContainText('nothing has changed')
+  await expect(button(page, 'Replace save')).toBeFocused()
   expect(await everything(page)).toEqual(before)
 
   // Free space and complete the same selective import: multi-key Fuhdev updates, skipped Cyberworlds stays untouched.

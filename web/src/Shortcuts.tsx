@@ -35,7 +35,7 @@ export function Shortcuts({ dialog }: { dialog: RefObject<HTMLDialogElement | nu
     >
       <style>{styles}</style>
       <h2 id="shortcuts-title">Shortcuts</h2>
-      <table>
+      <table className="bindings">
         <thead>
           <tr>
             <th scope="col">Action</th>

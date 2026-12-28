@@ -1,4 +1,4 @@
-import type { GameId, ListedSave, PlayStats, PlaySummary } from 'kslop/contract'
+import { type GameId, type ListedSave, MAX_SAVE_BYTES, type PlayStats, type PlaySummary } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
 import { noteKey, parseLocalPlayRaw, parseNoteRaw, playKey, readRaw, type SyncNote } from 'kslop/storage'
 import type { Account } from './account'
@@ -6,6 +6,7 @@ import { type Game, GAMES } from './catalog'
 
 /** This browser's own copy of a save. The games share this site's origin, so the storefront can read them. */
 export interface DeviceSave {
+  save: Record<string, unknown>
   text: string
   progress: PlaySummary | null
   /** The account it belongs to, which may not be the one signed in. Null for a guest's. */
@@ -44,10 +45,7 @@ export function wirtRecords(save: Record<string, unknown>) {
 
 type StoredSave = DeviceSave & { note: SyncNote | null; settingsOnly: boolean }
 const deviceCache = new Map<GameId, { raws: (string | null)[]; noteRaw: string | null; device: StoredSave | null }>()
-const parsedDevices = new WeakMap<DeviceSave, Record<string, unknown>>()
 const playCache = new Map<GameId, { raw: string | null; value: PlayStats | null }>()
-
-export const parsedDeviceSave = (device: DeviceSave) => parsedDevices.get(device)
 
 function readCachedPlay(id: GameId) {
   const raw = readRaw(playKey(id))
@@ -58,7 +56,7 @@ function readCachedPlay(id: GameId) {
   return value
 }
 
-/** Milliseconds in a sync note or backup must fit a JavaScript Date. */
+/** Milliseconds in a sync note, listing or backup must fit a JavaScript Date. */
 export const savedTime = (time: unknown) =>
   typeof time === 'number' && Number.isInteger(time) && time > 0 && time <= 8.64e15 ? time : null
 
@@ -67,17 +65,13 @@ export function readDeviceSave(game: Game): StoredSave | null {
     const key = game.saveKey
     const noteRaw = readRaw(noteKey(noteName(game)))
     const cached = deviceCache.get(game.id)
-    let raws: (string | null)[]
+    const raws = typeof key === 'string' ? [localStorage.getItem(key)] : key.map(readRaw)
+    if (cached?.noteRaw === noteRaw && raws.every((raw, i) => raw === cached.raws[i])) return cached.device
     let record: Record<string, unknown> | null = null
     if (typeof key === 'string') {
-      const raw = localStorage.getItem(key)
-      if (cached?.noteRaw === noteRaw && raw === cached.raws[0]) return cached.device
-      raws = [raw]
-      const parsed: unknown = raw === null ? null : JSON.parse(raw)
+      const parsed: unknown = raws[0] && JSON.parse(raws[0])
       if (isRecord(parsed)) record = parsed
     } else {
-      if (cached?.noteRaw === noteRaw && key.every((k, i) => readRaw(k) === cached.raws[i])) return cached.device
-      raws = key.map(readRaw)
       for (const [i, raw] of raws.entries()) {
         if (raw === null) continue
         try {
@@ -91,6 +85,7 @@ export function readDeviceSave(game: Game): StoredSave | null {
       const text = JSON.stringify(record)
       const note = parseNoteRaw(noteRaw, game.schemaVersion)
       device = {
+        save: record,
         text,
         note,
         settingsOnly: game.id === 'wirt-dash' && !wirtRecords(record),
@@ -100,7 +95,6 @@ export function readDeviceSave(game: Game): StoredSave | null {
         savedAt: savedTime(note?.savedAt),
         schemaVersion: note?.schemaVersion ?? game.schemaVersion,
       }
-      parsedDevices.set(device, record)
     }
     deviceCache.set(game.id, { raws, noteRaw, device })
     return device
@@ -109,10 +103,12 @@ export function readDeviceSave(game: Game): StoredSave | null {
   }
 }
 
+type Cloud = Omit<ListedSave, 'updatedAt'> & { updatedAt: number | null }
+
 /** Everything the storefront says about where a player stands in one game. */
 export interface Standing {
   device: DeviceSave | null
-  cloud: ListedSave | null
+  cloud: Cloud | null
   /** Compact JSON already verified to hash to `cloud.etag`, when this device holds the same copy. */
   verifiedCloudText?: string | undefined
   /** How the two compare, once that is known. */
@@ -141,7 +137,8 @@ export function allStandings(account: Account): Standings {
 export function standing(game: Game, account: Account): Standing {
   const record = account.games[game.id]
   const device = readDeviceSave(game)
-  const cloud = record?.save ?? null
+  const listed = record?.save
+  const cloud = listed && !savedTime(listed.updatedAt) ? { ...listed, updatedAt: null } : listed ?? null
   const local = readCachedPlay(game.id)
   const launched = savedTime(Number(readRaw(launchKey(game.id))))
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, savedTime(local?.lastPlayedAt) ?? 0, launched ?? 0) || null
@@ -163,7 +160,7 @@ export function standing(game: Game, account: Account): Standing {
     progress,
     light: device?.settingsOnly && !cloud ? 'off' : light,
     status: cloud
-      ? `${synced ? 'Synced' : 'In cloud'} ${ago(cloud.updatedAt)}`
+      ? `${synced ? 'Synced' : 'In cloud'}${cloud.updatedAt ? ' ' + ago(cloud.updatedAt) : ''}`
       : device
         ? account.status === 'signed-in'
           ? 'Only on this device'
@@ -178,14 +175,14 @@ export function standing(game: Game, account: Account): Standing {
 export const inBrief = ({ light, status, sync, copies }: Standing) => ({ light, status: copies && copies !== 'synced' ? sync : status })
 
 /** Whether the save here is someone else's, or one the cloud has moved on from. */
-function isBehind({ note }: StoredSave, { user }: Account, cloud: ListedSave): boolean {
+function isBehind({ note }: StoredSave, { user }: Account, cloud: Cloud): boolean {
   if (note?.userId && note.userId !== user!.id) return true
   // An import has no etag. It is what the player chose last, so it is not behind.
   return !!note?.etag && note.etag !== cloud.etag
 }
 
 /** An API that does not say yet leaves the last session's summary as the best guess. */
-const cloudProgress = ({ progress }: ListedSave, stats: PlayStats | null) => (progress === undefined ? (stats?.summary ?? null) : progress)
+const cloudProgress = ({ progress }: Cloud, stats: PlayStats | null) => (progress === undefined ? (stats?.summary ?? null) : progress)
 
 const COPIES: Record<Copies, [Standing['light'], string]> = {
   synced: ['on', 'Synced'],
@@ -194,7 +191,7 @@ const COPIES: Record<Copies, [Standing['light'], string]> = {
   apart: ['warn', 'Copies differ'],
 }
 
-function freshness({ status }: Account, device: DeviceSave | null, cloud: ListedSave | null, copies?: Copies): [Standing['light'], string] {
+function freshness({ status }: Account, device: DeviceSave | null, cloud: Cloud | null, copies?: Copies): [Standing['light'], string] {
   if (status === 'loading') return ['off', 'Checking']
   if (cloud) return copies ? COPIES[copies] : ['on', 'In cloud']
   if (!device) return ['off', 'No save yet']
@@ -241,6 +238,9 @@ export const exact = (time: number): string => {
   exactCache.set(time, formatted)
   return formatted
 }
+
+/** Spaced-out JSON is several times the size of the save in it. Anything past this is not worth reading. */
+export const MAX_FILE_BYTES = 16 * MAX_SAVE_BYTES
 
 const encoder = new TextEncoder()
 const NON_ASCII = /[^\x00-\x7f]/

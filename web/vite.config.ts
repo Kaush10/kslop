@@ -64,6 +64,15 @@ const reactEsm = (): Plugin => ({
     const src = readFileSync(join(dir!, 'cjs', file), 'utf8')
     if (/\bmodule\.exports\b|\bexports\b(?!\.\w+)/.test(src)) return
     let out = src.replace(/"use strict";\s*/, '')
+    // The class exports initialise one another's prototypes. Keep that work together so it can
+    // be dropped when neither class is used, just like the other React exports.
+    if (file === 'react.production.js') {
+      out = out.replace(
+        /(function Component\(props, context, updater\) \{[\s\S]*?)(function ComponentDummy\(\) \{\}[\s\S]*?pureComponentPrototype\.isPureReactComponent = !0;)/,
+        'const Component = /* @__PURE__ */ (() => { $1 return Component })();\n' +
+        'const PureComponent = /* @__PURE__ */ (() => { $2 return PureComponent })();',
+      )
+    }
     const imports: string[] = []
     out = out.replace(/var\s+\w+\s*=\s*require\("[^"]+"\)(?:\s*,\s*\w+\s*=\s*require\("[^"]+"\))*;/g, (stmt) => {
       for (const [, name, spec] of stmt.matchAll(/(\w+)\s*=\s*require\("([^"]+)"\)/g)) imports.push(`import * as ${name} from "${spec}";`)

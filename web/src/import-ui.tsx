@@ -1,7 +1,7 @@
 import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import type { Game } from './catalog'
 import { cloudText } from './check'
-import { shortcut } from './focus'
+import { shortcut, usingKeyboard } from './focus'
 import { type DeviceSave, size, type Standing } from './standing'
 import type { Backup } from './sync'
 
@@ -9,6 +9,8 @@ import type { Backup } from './sync'
 export interface Question {
   title: string
   detail: string
+  extra?: string
+  pendingAct?: string
   keep: string
   act: string
   failure: string
@@ -28,7 +30,7 @@ export const versionOf = ({ schemaVersion }: Game, device: DeviceSave | null) =>
  * the save still says when it was made, and the save in it cannot be newer than that.
  */
 export function against({ game, text, save, savedAt, exportedAt }: Backup, device: DeviceSave): Pick<Standing, 'light' | 'status'> {
-  if (cloudText(game, { ...device, text: text ?? JSON.stringify(save) }) === cloudText(game, device)) return { light: 'on', status: 'Same progress as here' }
+  if (cloudText(game, { save, text: text ?? JSON.stringify(save) }) === cloudText(game, device)) return { light: 'on', status: 'Same progress as here' }
   const here = device.savedAt
   const by = here ? (savedAt ?? Math.min(exportedAt ?? here, here)) - here : 0
   return { light: 'warn', status: `${by > 0 ? 'Newer than' : by < 0 ? 'Older than' : 'Differs from'} this device` }
@@ -68,7 +70,11 @@ export function Incoming({ label, action, onCancel, onImport, disabled, children
         <button className="key" type="button" onClick={onCancel}>
           Cancel
         </button>
-        <button className="key main" type="button" autoFocus disabled={disabled} onClick={onImport}>
+        <button className="key main" type="button" autoFocus disabled={disabled} onClick={({ currentTarget }) => {
+          // Safari needs a focused opener to return to when the player chooses Keep.
+          currentTarget.focus({ focusVisible: usingKeyboard })
+          onImport()
+        }}>
           {action}
         </button>
       </div>

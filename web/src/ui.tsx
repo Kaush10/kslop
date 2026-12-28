@@ -1,4 +1,5 @@
 import type { AnchorHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } from 'react'
+import type { User } from 'kslop/contract'
 import { type Game, art } from './catalog'
 import { load } from './load'
 import { navigate, parse } from './router'
@@ -18,18 +19,21 @@ export const Icon = ({ name }: { name: keyof typeof ICONS }) => (
   </svg>
 )
 
+export const Avatar = ({ user }: { user: User | null }) => user?.avatarUrl
+  ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" />
+  : <span aria-hidden="true">{user ? user.name.slice(0, 1) : '?'}</span>
+
 /** Sets the colours of everything inside to one game's. */
 export const theme = ({ accent, shade, focus, tabletFocus = focus }: Game) =>
   ({ '--accent': accent, '--shade': shade, '--focus': focus, '--tablet-focus': tabletFocus }) as CSSProperties
 
 /** A link to another screen of the storefront. */
-export function Link({ to, onPointerDown, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+export function Link({ to, ...rest }: { to: string } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'onPointerDown'>) {
   return (
     <a
       {...rest}
       href={to}
       onPointerDown={(event) => {
-        onPointerDown?.(event)
         load(parse(event.currentTarget).view)?.catch(() => {})
       }}
       onClick={(event) => {

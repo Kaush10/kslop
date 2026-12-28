@@ -92,7 +92,7 @@ it('only says synced while the device save matches the cloud hash', async () => 
 describe('what each game shares with the cloud', () => {
   const uploads = (id: GameId, save: Record<string, unknown>) => {
     const text = JSON.stringify(save)
-    return cloudText(GAMES.find((game) => game.id === id)!, { text, progress: null, owner: null, bytes: text.length, savedAt: null, schemaVersion: 1 })
+    return cloudText(GAMES.find((game) => game.id === id)!, { text, save })
   }
 
   it('leaves NIGHTLINE 90 settings and the ghost of the best run behind', () => {

@@ -4,10 +4,10 @@ import { currentUser, getAccount, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
 import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
-import { MAX_FILE_BYTES, readSave } from '../src/export'
+import { readSave } from '../src/export'
 import { against } from '../src/import-ui'
 import { navigate, parse, paths } from '../src/router'
-import { allStandings, standing } from '../src/standing'
+import { allStandings, MAX_FILE_BYTES, standing } from '../src/standing'
 import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from '../src/sync'
 
 vi.hoisted(() => {
