@@ -163,6 +163,58 @@
   display: none;
 }
 
+/* Half the width each, so that either is easy to hit and the names keep their places from game to game. */
+.siblings {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 14px calc(var(--gutter) - 14px) 24px;
+  border-top: 1px solid var(--line);
+}
+
+.siblings a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.siblings [rel='next'] {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.siblings small {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ash);
+  font-size: 14px;
+  font-weight: 450;
+}
+
+.siblings .icon {
+  color: var(--ash);
+}
+
+.siblings a:focus-visible .icon {
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .siblings a:hover {
+    background: #ffffff0d;
+  }
+
+  .siblings a:hover .icon {
+    color: var(--accent);
+  }
+}
+
 @media (max-width: 1023px) {
   .details {
     grid-template: none / minmax(0, 1fr);
@@ -239,6 +291,17 @@
 
   .controls thead {
     display: none;
+  }
+
+  /* The longest name leaves room for the other on the narrowest phone. */
+  .siblings {
+    padding-inline: calc(var(--gutter) - 8px);
+  }
+
+  .siblings a {
+    gap: 8px;
+    padding-inline: 8px;
+    font-size: 16px;
   }
 
   .controls th,

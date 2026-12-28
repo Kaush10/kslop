@@ -34,3 +34,11 @@
 .shortcuts td span {
   color: var(--slate);
 }
+
+/* Room for every row on a phone. */
+@media (max-width: 640px) {
+  .shortcuts th,
+  .shortcuts td {
+    padding-block: 6px;
+  }
+}

@@ -7,6 +7,7 @@ const night = (stars: Record<string, number>, rest: object = {}) => ({ version: 
 const sync = (page: Page) => page.getByRole('region', { name: 'Sync' })
 const reading = (page: Page, name: string) => sync(page).locator('.compare > div').filter({ hasText: name })
 const differs = (page: Page) => page.getByRole('region', { name: 'What differs' })
+const kinds = (page: Page) => differs(page).getByRole('group', { name: 'Show' }).getByRole('button')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 async function openSaves(page: Page, hash: string) {
@@ -54,7 +55,7 @@ test('a save played on here shows how far ahead it is, then each value that chan
   await see.click()
   await expect(differs(page)).toBeVisible()
   answer()
-  await expect(differs(page)).toContainText('1 changed, 1 only on this device')
+  await expect(kinds(page)).toHaveText(['All 2', 'Changed 1', 'Device only 1'])
   await expect(differs(page).getByRole('row')).toHaveText(['ValueCloudThis device', 'career › stars › hub-013', 'career › stars › hub-1Not there10'])
   await expect(button(page, 'Hide changes')).toHaveAttribute('aria-expanded', 'true')
   expect(await button(page, 'Hide changes').boundingBox()).toMatchObject({ x: before!.x, y: before!.y })
@@ -106,7 +107,7 @@ test('copies that both moved on are compared, and the comparison never lets a st
   // This save was made by a game that keeps no time.
   await expect(reading(page, 'Saved')).toContainText('This device: Not known')
   await button(page, 'See changes').click()
-  await expect(differs(page)).toContainText('1 only in the cloud, 1 only on this device')
+  await expect(kinds(page)).toHaveText(['All 2', 'Cloud only 1', 'Device only 1'])
   await expect(differs(page)).toContainText('best{"score":1200}Not there')
   await expect(differs(page)).toContainText('carsNot there["classic","coupe"]')
   await expectNoSidewaysScroll(page)
@@ -126,6 +127,61 @@ test('copies that both moved on are compared, and the comparison never lets a st
   await button(page, 'Replace cloud save').click()
   await expect(page.getByText('Uploaded to the cloud.')).toBeVisible()
   await expect(sync(page)).toHaveCount(0)
+})
+
+test('a comparison narrows to one kind of difference, and the arrows go in and out of its filter', async ({ page, isMobile }, info) => {
+  await signIn(page, newName())
+  const etag = await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 3 }, { cars: ['classic', 'coupe'], day: 4 }) })
+  await putSave(page, 'nightline-90', night({ 'hub-0': 2 }, { best: { score: 1200 } }), etag)
+  await openSaves(page, '#nightline-90')
+  await button(page, 'See changes').click()
+  await expect(kinds(page)).toHaveText(['All 4', 'Changed 1', 'Cloud only 1', 'Device only 2'])
+  const rows = differs(page).locator('tbody tr')
+  const [changed, cloud, device] = [['career › stars › hub-023'], ['best{"score":1200}Not there'], ['carsNot there["classic","coupe"]', 'dayNot there4']]
+  for (const [name, expected] of [['Changed 1', changed], ['Cloud only 1', cloud], ['Device only 2', device], ['All 4', [...changed, ...cloud, ...device]]] as const) {
+    const filter = button(page, name)
+    await (isMobile ? filter.tap() : filter.click())
+    await expect(filter).toHaveAttribute('aria-pressed', 'true')
+    await expect(kinds(page).and(page.locator('[aria-pressed="true"]'))).toHaveCount(1)
+    await expect(rows).toHaveText(expected)
+  }
+  await expectNoSidewaysScroll(page)
+  expect(await differs(page).evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0)
+  await sync(page).screenshot({ path: `test-results/screens/compare-filter-${info.project.name}.png`, scale: 'device' })
+  if (isMobile) return
+
+  await button(page, 'Hide changes').focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(button(page, 'All 4')).toBeFocused()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Cloud only 1')).toBeFocused()
+  await expect(rows).toHaveText(cloud)
+  await page.keyboard.press('End')
+  await expect(button(page, 'Device only 2')).toBeFocused()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('ArrowDown')
+  await expect(button(page, 'Export JSON')).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(button(page, 'All 4')).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(button(page, 'Hide changes')).toBeFocused()
+
+  // A newer save takes the filter away with the player on it. The focus stays in the box.
+  await page.keyboard.press('ArrowDown')
+  await expect(button(page, 'All 4')).toBeFocused()
+  await putSave(page, 'nightline-90', night({ 'hub-0': 2 }), (await getSave(page, 'nightline-90'))!.etag)
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect(kinds(page)).toHaveText(['All 3', 'Changed 1', 'Device only 2'])
+  await expect(differs(page)).toBeFocused()
+
+  // Leaving from the filter starts the next page at its top.
+  await button(page, 'Changed 1').focus()
+  await page.getByRole('navigation').getByRole('link', { name: 'Library' }).evaluate((link: HTMLElement) => link.click())
+  await expect(page).toHaveURL(STORE)
+  expect(await page.evaluate(() => scrollY)).toBe(0)
 })
 
 test('a comparison that cannot be read says so, and works when opened again', async ({ page }) => {

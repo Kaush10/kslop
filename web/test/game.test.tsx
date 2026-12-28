@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Diff } from '../src/Diff'
+import { allStandings } from '../src/standing'
+
+const guest = { status: 'guest', user: null, games: {} } as const
+const standings = allStandings(guest)
+let root: Root
+let coarse: boolean
+
+beforeEach(() => {
+  coarse = false
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' && coarse }))
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  // Each test is a new visit, on which nobody has chosen a device yet.
+  vi.resetModules()
+  root = createRoot(document.body.appendChild(document.createElement('div')))
+})
+afterEach(() => {
+  act(() => root.unmount())
+  document.body.replaceChildren()
+  delete (navigator as Partial<Navigator>).getGamepads
+  vi.unstubAllGlobals()
+})
+
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-pressed]')]
+const pressed = () => buttons().filter(({ ariaPressed }) => ariaPressed === 'true').map(({ textContent }) => textContent)
+const press = (name: string) => act(async () => buttons().find(({ textContent }) => textContent === name)!.click())
+const withPads = (getGamepads: () => unknown[]) => Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: getGamepads })
+
+async function open(at = 0) {
+  const [{ GameView }, { GAMES }] = await Promise.all([import('../src/GameView'), import('../src/catalog')])
+  const game = GAMES[at]!
+  await act(async () => root.render(<GameView key={game.id} game={game} standing={standings[game.id]} />))
+}
+
+it.each([
+  ['Touch', 'a finger, even with a controller connected', true, () => [{ connected: true }]],
+  ['Gamepad', 'a controller', false, () => [null, { connected: true }]],
+  ['Keyboard', 'a controller that has gone', false, () => [null, { connected: false }]],
+  ['Keyboard', 'controllers that are blocked', false, () => { throw new DOMException('Blocked', 'SecurityError') }],
+])('starts the controls on %s for %s', async (device, _, touch, getGamepads) => {
+  coarse = touch
+  withPads(getGamepads)
+  await open()
+  expect(pressed()).toEqual([device])
+})
+
+it('starts the controls on Keyboard in a browser with no controller support, and keeps what the player picks', async () => {
+  await open()
+  expect(pressed()).toEqual(['Keyboard'])
+  await press('Gamepad')
+  expect(pressed()).toEqual(['Gamepad'])
+  await open(2)
+  expect(pressed()).toEqual(['Gamepad'])
+})
+
+it('leads from each game to the ones either side of it, round both ends', async () => {
+  const beside: (string | null)[][] = []
+  for (const at of [0, 1, 2, 3]) {
+    await open(at)
+    beside.push([...document.querySelectorAll('nav a')].map((link) => link.getAttribute('href')))
+  }
+  expect(beside).toEqual([
+    ['/games/wirt-dash/', '/games/cyberworlds/'],
+    ['/games/nightline-90/', '/games/fuhdev/'],
+    ['/games/cyberworlds/', '/games/wirt-dash/'],
+    ['/games/fuhdev/', '/games/nightline-90/'],
+  ])
+})
+
+const rows = () => [...document.querySelectorAll('tbody tr')].map((row) => [...row.children].map(({ textContent }) => textContent))
+
+it('narrows a comparison to one kind of difference and back', async () => {
+  await act(async () => root.render(<Diff cloud={{ money: 1, best: null, day: 4 }} device={{ money: 2, best: 9, cars: [] }} />))
+  const changed = [['money', '1', '2'], ['best', 'null', '9']]
+  const cloud = [['day', '4', 'Not there']]
+  const device = [['cars', 'Not there', '[]']]
+  expect(buttons().map(({ textContent }) => textContent)).toEqual(['All 4', 'Changed 2', 'Cloud only 1', 'Device only 1'])
+  expect(pressed()).toEqual(['All 4'])
+  expect(rows()).toEqual([...changed, ...cloud, ...device])
+  for (const [name, expected] of [['Changed 2', changed], ['Cloud only 1', cloud], ['Device only 1', device], ['All 4', [...changed, ...cloud, ...device]]] as const) {
+    await press(name)
+    expect(pressed()).toEqual([name])
+    expect(rows()).toEqual(expected)
+  }
+})
+
+it('offers only the kinds there are, and no choice when there is one', async () => {
+  await act(async () => root.render(<Diff cloud={{ a: 1, b: 1 }} device={{ a: 2 }} />))
+  expect(buttons().map(({ textContent }) => textContent)).toEqual(['All 2', 'Changed 1', 'Cloud only 1'])
+  await act(async () => root.render(<Diff cloud={{ a: 1, b: 1 }} device={{}} />))
+  expect(buttons()).toEqual([])
+  expect(document.querySelector('p')!.textContent).toBe('2 only in the cloud')
+})
+
+it('counts the rows it shows when there are more than fit', async () => {
+  await act(async () => root.render(<Diff cloud={[...Array(150).fill(0)]} device={[...Array(100).fill(1), ...Array(50).fill(0), ...Array(300).fill(2)]} />))
+  expect(document.querySelector('p')!.textContent).toBe('Showing the first 200 differences.')
+  expect(buttons().map(({ textContent }) => textContent)).toEqual(['All 200', 'Changed 100', 'Device only 100'])
+})

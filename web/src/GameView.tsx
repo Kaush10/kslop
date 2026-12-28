@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { type Game, art } from './catalog'
+import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { paths } from './router'
 import { ActionIcon, exportSave } from './export'
@@ -87,7 +87,28 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
         </section>
         {controls.length > 0 && <Controls controls={controls} />}
       </div>
+      <Siblings game={game} />
     </main>
+  )
+}
+
+/** The games either side of this one, going round at both ends as the Library does. */
+function Siblings({ game }: { game: Game }) {
+  const at = GAMES.indexOf(game)
+  const link = (rel: 'prev' | 'next', other: Game) => (
+    <Link rel={rel} to={paths.game(other)} style={theme(other)}>
+      <ActionIcon name={rel === 'prev' ? 'previous' : 'next'} />
+      <span>
+        <small>{rel === 'prev' ? 'Previous game' : 'Next game'}</small>
+        {other.name}
+      </span>
+    </Link>
+  )
+  return (
+    <nav className="siblings" data-group aria-label="More games">
+      {link('prev', GAMES.at(at - 1)!)}
+      {link('next', GAMES[(at + 1) % GAMES.length]!)}
+    </nav>
   )
 }
 
@@ -223,9 +244,23 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
   )
 }
 
+/** The device in the player's hands: a finger, then a controller that is connected, then the keyboard. */
+function inHand(): Device {
+  if (matchMedia('(pointer: coarse)').matches) return 'Touch'
+  try {
+    if (navigator.getGamepads?.().some((pad) => pad?.connected)) return 'Gamepad'
+  } catch {
+    // Permissions Policy can block controller access.
+  }
+  return 'Keyboard'
+}
+
+/** What the player chose instead, which stays as they go from one game to the next. */
+let chosen: Device | undefined
+
 /** Wide screens show every device side by side. Narrow ones show the chosen device alone. */
 function Controls({ controls }: { controls: Control[] }) {
-  const [device, setDevice] = useState<Device>(() => (matchMedia('(pointer: coarse)').matches ? 'Touch' : 'Keyboard'))
+  const [device, setDevice] = useState(() => chosen ?? inHand())
   const cell = (keys: string[] | string | undefined) => {
     if (keys === undefined) return <span className="none">None</span>
     return typeof keys === 'string' ? keys : keys.map((key) => <kbd key={key}>{key}</kbd>)
@@ -236,7 +271,7 @@ function Controls({ controls }: { controls: Control[] }) {
       <h2>Controls</h2>
       <div className="segments" data-group role="group" aria-label="Show controls for">
         {DEVICES.map((name) => (
-          <button key={name} type="button" aria-pressed={name === device} onClick={() => setDevice(name)}>
+          <button key={name} type="button" aria-pressed={name === device} onClick={() => setDevice((chosen = name))}>
             {name}
           </button>
         ))}

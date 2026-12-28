@@ -673,7 +673,7 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
@@ -985,6 +985,60 @@ test.describe('a controller', () => {
     await expect(hero.getByRole('link', { name: 'Play NIGHTLINE' })).toBeFocused()
   })
 
+  test('the shoulders go round the games on their own pages, and B goes back the way they came', async ({ page }) => {
+    const [LB, RB] = [4, 5]
+    const play = page.locator('.playbar .play')
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await press(page, RIGHT)
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
+    for (const [button, id] of [[LB, 'wirt-dash'], [RB, 'nightline-90'], [RB, 'cyberworlds'], [RB, 'fuhdev']] as const) {
+      await press(page, button)
+      await expect(page).toHaveURL(`${STORE}games/${id}/`)
+      await expect(play).toBeFocused()
+    }
+
+    // Under the shortcuts the page stays put.
+    const visited = await page.evaluate(() => history.length)
+    await press(page, MENU)
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+    await press(page, RB)
+    await press(page, B)
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toHaveCount(0)
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+    expect(await page.evaluate(() => history.length)).toBe(visited)
+
+    for (const id of ['cyberworlds', 'nightline-90', 'wirt-dash', 'nightline-90']) {
+      await press(page, B)
+      await expect(page).toHaveURL(`${STORE}games/${id}/`)
+      await expect(play).toBeFocused()
+    }
+    await press(page, B)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  })
+
+  test('a narrow page shows the controls of the controller that is connected, until told otherwise', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 900 })
+    await openLibrary(page)
+    const controls = page.getByRole('group', { name: 'Show controls for' })
+    const shown = controls.getByRole('button', { pressed: true })
+    await page.getByRole('link', { name: 'Details' }).click()
+    await expect(shown).toHaveText('Keyboard')
+    await page.goBack()
+    await plug(page, true)
+    await page.getByRole('link', { name: 'Details' }).click()
+    await expect(shown).toHaveText('Gamepad')
+    await expect(page.getByRole('row', { name: /^Boost/ })).toHaveText('BoostShiftASlide up from Gas')
+    await expect(page.getByRole('cell', { name: 'A', exact: true })).toBeVisible()
+    await expect(page.getByRole('cell', { name: 'Shift' })).toBeHidden()
+    await controls.getByRole('button', { name: 'Touch' }).click()
+    await page.getByRole('link', { name: 'Previous game' }).click()
+    await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
+    await expect(shown).toHaveText('Touch')
+  })
+
   test('Menu toggles the shortcuts and B or Close returns focus to the game', async ({ page }) => {
     await openLibrary(page)
     await plug(page, true)
@@ -1080,17 +1134,16 @@ test.describe('a controller', () => {
     const enlarge = page.getByRole('button', { name: /^View full screen/ })
     const box = page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
     await page.locator('.playbar .play').focus()
-    // The shoulders mean nothing until the pictures are open.
-    await press(page, RB)
     await press(page, DOWN)
     await expect(enlarge).toBeFocused()
     await expect(enlarge).toHaveAccessibleName('View full screen: Yelling down the aisle of the 22 Illini')
 
     await press(page, A)
-    await expect(box).toContainText('1 / 4')
+    const frame = box.locator('.pips [aria-current="true"]')
+    await expect(frame).toHaveText('1')
     for (const [button, count] of [[RIGHT, 2], [RB, 3], [RB, 4], [RB, 1], [LB, 4], [LEFT, 3], [A, 4]] as const) {
       await press(page, button)
-      await expect(box).toContainText(`${count} / 4`)
+      await expect(frame).toHaveText(String(count))
     }
     await press(page, MENU)
     await expect(page.getByRole('dialog')).toHaveCount(1)

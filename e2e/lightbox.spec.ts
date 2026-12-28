@@ -12,6 +12,7 @@ const CHUNK = /\/Lightbox-/
 const box = (page: Page) => page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
 const trigger = (page: Page) => page.getByRole('button', { name: /^View full screen/ })
 const thumb = (page: Page, index: number) => page.locator('.thumbs button').nth(index)
+const pip = (page: Page, index: number) => box(page).getByRole('button', { name: `${index + 1}. ${CAPTIONS[index]}`, exact: true })
 const step = (page: Page, name: 'Previous' | 'Next') => box(page).getByRole('button', { name: `${name} screenshot` })
 
 async function openGame(page: Page) {
@@ -21,7 +22,7 @@ async function openGame(page: Page) {
 
 /** The words and the picture on screen agree. */
 async function expectFrame(page: Page, index: number) {
-  await expect(box(page).locator('.bar')).toContainText(`${index + 1} / 4`)
+  await expect(box(page).locator('.pips [aria-current="true"]')).toHaveText(String(index + 1))
   await expect(box(page).locator('.bar p')).toHaveText(CAPTIONS[index]!)
   await expect(box(page).getByRole('img', { name: CAPTIONS[index]! })).toBeInViewport({ ratio: 0.99 })
 }
@@ -116,6 +117,23 @@ test('a click or a tap opens the frame on show, and closing leaves the page on t
   expect(await shifted(page)).toBeLessThanOrEqual(0.01)
 })
 
+test('a number goes straight to its picture, and the page underneath follows', async ({ page, isMobile }) => {
+  await openGame(page)
+  await trigger(page).click()
+  await expect(box(page).getByRole('group', { name: 'Choose a screenshot' }).getByRole('button')).toHaveText(['1', '2', '3', '4'])
+  for (const index of [3, 1, 2, 2, 0, 3]) {
+    await (isMobile ? pip(page, index).tap() : pip(page, index).click())
+    await expectFrame(page, index)
+    await expect(pip(page, index)).toHaveAttribute('aria-current', 'true')
+  }
+  await step(page, 'Next').click()
+  await expectFrame(page, 0)
+  await pip(page, 2).click()
+  await box(page).getByRole('button', { name: 'Close' }).click()
+  await expectReel(page, 2)
+  await expect(trigger(page)).toBeFocused()
+})
+
 test('the space around a picture closes it, and the picture does not', async ({ page, isMobile }) => {
   await openGame(page)
   await trigger(page).click()
@@ -196,6 +214,10 @@ test('the page keeps its place at every width, with nothing out of the side', as
     await openGame(page)
     await expectNoSidewaysScroll(page)
     await trigger(page).press('Enter')
+    // Every number is big enough to hit, and none covers its neighbour.
+    const pips = await box(page).locator('.pips button').evaluateAll((all) => all.map((pip) => pip.getBoundingClientRect().toJSON() as DOMRect))
+    expect(Math.min(...pips.map((pip) => pip.width))).toBeGreaterThanOrEqual(24)
+    expect(pips.every((pip, index) => pip.height === 44 && (!index || pip.left >= pips[index - 1]!.right - 0.1))).toBe(true)
     for (const [index] of CAPTIONS.entries()) {
       await expectFrame(page, index)
       const bar = await box(page).locator('.bar').evaluate((bar) => [bar.scrollWidth - bar.clientWidth, Math.round(bar.getBoundingClientRect().bottom) - innerHeight])
@@ -265,6 +287,34 @@ test.describe('from the keyboard', () => {
     await page.keyboard.press('?')
     await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
     expect(chunks).toHaveLength(1)
+  })
+
+  test('1 to 9 jump to a picture that is there, from any control', async ({ page }) => {
+    await openGame(page)
+    await trigger(page).press('Enter')
+    await expectFrame(page, 0)
+    for (const [key, index] of [['3', 2], ['1', 0], ['4', 3], ['5', 3], ['9', 3], ['0', 3], ['Control+1', 3], ['2', 1]] as const) {
+      await page.keyboard.press(key)
+      await expectFrame(page, index)
+      await expect(step(page, 'Next')).toBeFocused()
+    }
+
+    // The numbers are stops of their own. From one, a key turns the picture and takes the ring along.
+    await pip(page, 3).focus()
+    await page.keyboard.press('Enter')
+    await expectFrame(page, 3)
+    for (const [key, index] of [['ArrowRight', 0], ['3', 2], ['PageUp', 1], ['End', 3]] as const) {
+      await page.keyboard.press(key)
+      await expectFrame(page, index)
+      await expect(pip(page, index)).toBeFocused()
+    }
+    await page.keyboard.press('Escape')
+    await expect(box(page)).toHaveCount(0)
+    await expect(trigger(page)).toBeFocused()
+    await expectReel(page, 3)
+    // With it closed, the numbers mean nothing here.
+    await page.keyboard.press('1')
+    await expectReel(page, 3)
   })
 
   test('reopening before the previous close event arrives keeps the new dialog open', async ({ page }) => {

@@ -7,6 +7,8 @@ import type { Standing, Standings } from './standing'
 const ACTION_ICONS = {
   export: 'M10 3v9M6.5 8.5 10 12l3.5-3.5M4 16.5h12',
   import: 'M10 12V3M6.5 6.5 10 3l3.5 3.5M4 16.5h12',
+  previous: 'm12 4.5-5.5 5.5 5.5 5.5',
+  next: 'm8 4.5 5.5 5.5L8 15.5',
   delete: 'M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.6l.7-11M8.5 8.5v5M11.5 8.5v5',
 }
 
