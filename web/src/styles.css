@@ -321,6 +321,7 @@ kbd {
 .wordmark {
   margin-right: 36px;
   font-size: 23px;
+  line-height: 44px;
   font-stretch: 125%;
   font-weight: 850;
   letter-spacing: -0.03em;
@@ -335,7 +336,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 44px;
   padding: 0 14px;
   border-radius: 6px;
   color: #ffffffd9;
@@ -356,7 +357,7 @@ kbd {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
+  height: 44px;
   margin-left: auto;
   padding: 0 14px;
   border-radius: 6px;
@@ -587,6 +588,17 @@ kbd {
 
 .tally .progress {
   flex: 0 0 100%;
+}
+
+.card a > .played {
+  display: none;
+}
+
+/* Four narrow cards have one line for it on the picture. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .played span {
+    display: none;
+  }
 }
 
 /* Only the chosen card's key lights up, so the big PLAY stays the brightest thing on the screen. */
@@ -1500,7 +1512,7 @@ kbd {
   }
 
   .card > a:first-child {
-    grid-template: 1fr auto auto 1fr / 124px 1fr;
+    grid-template: 1fr repeat(3, auto) 1fr / 116px 1fr;
     gap: 0 14px;
     min-height: 94px;
     padding: 12px 0;
@@ -1517,8 +1529,21 @@ kbd {
     margin: 0;
   }
 
+  .card strong,
+  .card .light,
+  .card a > .played {
+    padding-right: 52px;
+  }
+
   .card .light {
     grid-row: 3;
+  }
+
+  .card a > .played {
+    grid-row: 4;
+    display: block;
+    color: var(--ash);
+    font-size: 14px;
   }
 
   .card > .play {
@@ -1668,6 +1693,14 @@ kbd {
   .strip .key {
     flex: 1;
     padding: 0 10px;
+  }
+
+  .activity {
+    padding-inline: 14px;
+  }
+
+  .activity ul {
+    column-gap: 14px;
   }
 
   .saves > header .key {

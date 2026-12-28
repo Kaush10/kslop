@@ -3,14 +3,14 @@ import { paths } from './router'
 import { ago, type Standings } from './standing'
 import { Icon, Light, Link, Play, theme } from './ui'
 
-/** The game played last, of those that can be played or, with `every`, of them all. */
-export function lastPlayed(standings: Standings, every = false): Game | undefined {
+/** The game played last, of those that can be played or, with `begun`, of those with progress saved. */
+export function lastPlayed(standings: Standings, begun = false): Game | undefined {
   let latest: Game | undefined
   let latestAt = 0
   for (let i = 0; i < GAMES.length; i++) {
     const game = GAMES[i]!
-    if (!every && game.locked) continue
-    const at = standings[game.id].lastPlayedAt
+    const { lastPlayedAt: at, progress } = standings[game.id]
+    if (begun ? !progress : game.locked) continue
     if (at !== null && at > latestAt) {
       latest = game
       latestAt = at

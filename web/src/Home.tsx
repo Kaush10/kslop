@@ -1,7 +1,9 @@
 import type { GameId } from 'kslop/contract'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
+import { focusOn } from './focus'
 import { paths } from './router'
 import { ago, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
@@ -19,29 +21,37 @@ interface Props {
 
 export function Home({ game, onSelect, standings }: Props) {
   const [mounted, setMounted] = useState<GameId[]>(() => [game.id])
+  // The art of a game stays, for the next to fade in over.
+  if (!mounted.includes(game.id)) setMounted([...mounted, game.id])
+  const hero = useRef<HTMLElement>(null)
   const touch = useRef({ x: 0, y: 0 })
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(resting.current), [])
 
   const preload = (other: Game) => setMounted((seen) => (seen.includes(other.id) ? seen : [...seen, other.id]))
-  const choose = (other: Game) => {
-    preload(other)
-    onSelect(other)
+  /** A locked game has a different key in place of PLAY, so the focus is handed from one to the other. */
+  const turn = (other: Game) => {
+    const from = document.activeElement
+    flushSync(() => onSelect(other))
+    if (!from?.isConnected) focusOn(hero.current!.querySelector<HTMLElement>('[data-entry]'))
   }
-  const step = (by: number) => choose(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
+  const step = (by: number) => turn(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
 
   return (
     <main className="home" style={theme(game)}>
       <div className="stage">
-        {GAMES.filter((other) => other === game || mounted.includes(other.id)).map((other) => (
+        {GAMES.filter((other) => mounted.includes(other.id)).map((other) => (
           <Hero key={other.id} game={other} className={other === game ? 'on' : ''} />
         ))}
       </div>
 
       <section
         className="hero"
+        ref={hero}
         data-group
         aria-label="Spotlight"
+        // A game someone is about to play does not change under them.
+        onFocus={() => onSelect(game)}
         onPointerDown={({ clientX, clientY }) => {
           touch.current = { x: clientX, y: clientY }
         }}
@@ -74,7 +84,7 @@ export function Home({ game, onSelect, standings }: Props) {
         </div>
         <div className="ticks" role="group" aria-label="Choose a game">
           {GAMES.map((other) => (
-            <button key={other.id} type="button" aria-label={other.name} aria-current={other === game} onClick={() => choose(other)} />
+            <button key={other.id} type="button" aria-label={other.name} aria-current={other === game} onClick={() => turn(other)} />
           ))}
         </div>
       </section>
@@ -82,7 +92,13 @@ export function Home({ game, onSelect, standings }: Props) {
       <ul className="shelf" data-group aria-label="Library">
         {GAMES.map((other) => {
           const standing = standings[other.id]
-          const { progress, lastPlayedAt } = standing
+          const { progress, lastPlayedAt, copies, light, status, sync } = standing
+          const played = lastPlayedAt && (
+            <span className="played">
+              <span>Played </span>
+              {ago(lastPlayedAt)}
+            </span>
+          )
           return (
             <li key={other.id} className="card" style={theme(other)}>
               <Link
@@ -91,28 +107,31 @@ export function Home({ game, onSelect, standings }: Props) {
                 // Tab stops at the chosen card, and the arrow keys go to the rest.
                 tabIndex={other === game ? 0 : -1}
                 {...(other === game && { 'data-entry': true, 'data-first': true })}
-                onFocus={() => choose(other)}
+                onFocus={() => onSelect(other)}
                 onPointerEnter={({ pointerType }) => {
                   if (pointerType === 'mouse' && other !== game) preload(other)
                 }}
                 onPointerMove={({ pointerType }) => {
                   clearTimeout(resting.current)
-                  if (pointerType === 'mouse' && other !== game) resting.current = setTimeout(choose, REST, other)
+                  if (pointerType === 'mouse' && other !== game) resting.current = setTimeout(onSelect, REST, other)
                 }}
                 onPointerLeave={() => clearTimeout(resting.current)}
               >
                 <span className="shot">
                   <img src={art(other.id, 'card')} width={720} height={405} alt="" draggable={false} decoding="async" fetchPriority="low" />
-                  {(progress || lastPlayedAt) && (
+                  {(progress || played) && (
                     <span className="tally">
                       <span>{progress?.label}</span>
-                      <span>{lastPlayedAt && ago(lastPlayedAt)}</span>
+                      {played}
                       {progress?.progress !== undefined && <Progress value={progress.progress} />}
                     </span>
                   )}
                 </span>
                 <strong>{other.name}</strong>
-                <Light standing={other.locked ? { light: 'off', status: other.locked } : standing} />
+                {/* Two copies that have moved apart say how, instead of when. */}
+                <Light standing={other.locked ? { light: 'off', status: other.locked } : { light, status: copies && copies !== 'synced' ? sync : status }} />
+                {/* A phone has no room for it on the picture. */}
+                {played}
               </Link>
               {/* The keyboard reaches the same thing through the big PLAY. */}
               <Play game={other} tabIndex={-1} />

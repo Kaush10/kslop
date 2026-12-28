@@ -36,10 +36,12 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
     if (key === '?' && !event.repeat) onHelp()
     const arrow = key.startsWith('Arrow')
-    if (!arrow && key !== 'Home' && key !== 'End') return
+    // Page Up and Page Down still scroll. Only a controller's shoulder buttons, which arrive as the same keys, turn to a game.
+    const turn = /^[1-4]$/.test(key) || (key.startsWith('Page') && !event.isTrusted)
+    if (!arrow && !turn && key !== 'Home' && key !== 'End') return
     if (handle) {
       if (handle(key)) event.preventDefault()
-    } else if (arrow || document.activeElement?.closest('[data-group]')) {
+    } else if (arrow || turn || document.activeElement?.closest('[data-group]')) {
       event.preventDefault()
       queue.push(key)
       void preloadNav()

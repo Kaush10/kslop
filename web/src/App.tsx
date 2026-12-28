@@ -21,8 +21,9 @@ export function App() {
   const route = useRoute()
   const account = useAccount()
   const standings = useMemo(() => allStandings(account), [account])
-  // The storefront opens on the game played last.
-  const [spotlight, setSpotlight] = useState(() => lastPlayed(standings, true) ?? GAMES[0]!)
+  const [chosen, setChosen] = useState('game' in route ? route.game : undefined)
+  // Until the player chooses, the storefront is on the game to carry on with, which the account may know better.
+  const spotlight = chosen ?? lastPlayed(standings, true) ?? lastPlayed(standings) ?? GAMES[0]!
 
   const [Sheet, setSheet] = useState<typeof ShortcutsSheet>()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -113,7 +114,9 @@ export function App() {
       route.view === 'game'
         ? `${route.game.name} on kslop`
         : { home: 'kslop', saves: 'Saves on kslop', support: 'Support kslop' }[route.view]
-    if (route.view === 'game') setSpotlight(route.game)
+    // The way back leads to the game that was on show.
+    if (route.view === 'game') setChosen(route.game)
+    else if (route.view !== 'home' && arrived.current) setChosen(spotlight)
     const enter = () => {
       if (usingKeyboard) focusOn(document.querySelector<HTMLElement>('[data-first]'), { preventScroll: true })
     }
@@ -128,7 +131,7 @@ export function App() {
   return (
     <>
       <TopBar view={route.view} account={account} />
-      {route.view === 'home' && <Home game={spotlight} onSelect={setSpotlight} standings={standings} />}
+      {route.view === 'home' && <Home game={spotlight} onSelect={setChosen} standings={standings} />}
       {route.view === 'game' &&
         (GameView ? <GameView key={route.game.id} game={route.game} standing={standings[route.game.id]} /> : <Missing title={route.game.name} />)}
       {route.view === 'saves' && (Saves ? <Saves first={route.game} account={account} standings={standings} /> : <Missing title="Saves" />)}

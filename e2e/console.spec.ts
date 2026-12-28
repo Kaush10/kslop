@@ -222,6 +222,67 @@ test.describe('the keyboard', () => {
     await expect(card(page, 'Cyberworlds')).toBeFocused()
   })
 
+  test('1 to 4 turn to a game, and leave the focus on PLAY if it is there', async ({ page }) => {
+    await openLibrary(page)
+    const title = (name: string) => page.getByRole('heading', { level: 1, name })
+    await page.keyboard.press('3')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await expect(title('Fuh You Dev Tycoon')).toBeVisible()
+
+    // Cyberworlds is locked, which puts a different key in PLAY's place.
+    await page.keyboard.press('ArrowUp')
+    const hero = page.getByRole('region', { name: 'Spotlight' })
+    await page.keyboard.press('4')
+    await expect(hero.getByRole('link', { name: 'Play Wirt Dash' })).toBeFocused()
+    await page.keyboard.press('2')
+    await expect(hero.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(hero.getByRole('link', { name: 'Play NIGHTLINE' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('3')
+    await expect(hero.getByRole('link', { name: 'Details' })).toBeFocused()
+    await expect(title('Fuh You Dev Tycoon')).toBeVisible()
+
+    // Everything else those keys are for is left alone.
+    await page.keyboard.press('5')
+    await page.keyboard.press('Control+1')
+    await page.keyboard.press('PageDown')
+    await page.keyboard.press('?')
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+    await page.keyboard.press('1')
+    await page.keyboard.press('Escape')
+    await expect(hero.getByRole('link', { name: 'Details' })).toBeFocused()
+    await page.evaluate(() => document.querySelector('main')!.appendChild(document.createElement('input')).focus())
+    await page.keyboard.press('1')
+    await expect(page.locator('main > input')).toHaveValue('1')
+    await expect(title('Fuh You Dev Tycoon')).toBeVisible()
+  })
+
+  test('Escape comes back to the card of the game on show from Saves, Support and a game', async ({ page }) => {
+    await openLibrary(page)
+    for (const [index, name] of ['Saves', 'Support'].entries()) {
+      const game = ['Wirt Dash', 'Fuh You Dev Tycoon'][index]!
+      await page.keyboard.press(String(4 - index))
+      await expect(card(page, game)).toBeFocused()
+      const link = page.getByRole('navigation').getByRole('link', { name })
+      await link.focus()
+      await page.keyboard.press('Enter')
+      await expect(page).toHaveURL(`${STORE}${name.toLowerCase()}/`)
+      await page.keyboard.press('1')
+      await page.keyboard.press('Escape')
+      await expect(card(page, game)).toBeFocused()
+    }
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+
+    // A save opened by its address leads back to its game.
+    await openSaves(page, '#wirt-dash')
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Wirt Dash')).toBeFocused()
+  })
+
   test('a row on Saves opens to the right and is there to come back to', async ({ page }) => {
     await openSaves(page, '#nightline-90')
     await slot(page, 'NIGHTLINE 90').focus()
@@ -334,7 +395,7 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
@@ -551,6 +612,29 @@ test.describe('a controller', () => {
     await expect(remove).toBeFocused()
     await press(page, B)
     await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+  })
+
+  test('the shoulders go round the games in the Library, and do nothing under a dialog', async ({ page }) => {
+    const [LB, RB, UP] = [4, 5, 12]
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    for (const [button, game] of [[LB, 'Wirt Dash'], [RB, 'NIGHTLINE'], [RB, 'Cyberworlds'], [RB, 'Fuh You Dev Tycoon']] as const) {
+      await press(page, button)
+      await expect(card(page, game)).toBeFocused()
+    }
+    await press(page, MENU)
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+    await press(page, RB)
+    await press(page, B)
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+
+    const hero = page.getByRole('region', { name: 'Spotlight' })
+    await press(page, UP)
+    await press(page, LB)
+    await expect(hero.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+    await press(page, LB)
+    await expect(hero.getByRole('link', { name: 'Play NIGHTLINE' })).toBeFocused()
   })
 
   test('Menu toggles the shortcuts and B or Close returns focus to the game', async ({ page }) => {
