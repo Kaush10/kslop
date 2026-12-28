@@ -13,11 +13,14 @@
 .diff .kinds button {
   min-height: 34px;
   padding: 0 12px;
+  white-space: nowrap;
 }
 
+/* Not beside a font shorthand, which the build would move after it and undo it. */
 .diff .kinds b {
   margin-left: 4px;
   font-weight: 450;
+  font-variant-numeric: tabular-nums;
 }
 
 .diff table {
@@ -64,8 +67,12 @@
   }
 }
 
-/* The count goes under its name, so that all four fit side by side. */
+/* The count goes under its name, so that all four fit side by side on the narrowest phone. */
 @media (max-width: 640px) {
+  .diff {
+    padding-inline: 8px;
+  }
+
   .diff .kinds {
     width: auto;
     gap: 2px;
@@ -73,9 +80,14 @@
 
   .diff .kinds button {
     flex: 1 1 auto;
-    padding: 4px;
+    padding: 4px 0;
     font-size: 12px;
     line-height: 1.3;
+  }
+
+  /* In the gap, clear of the names on either side. */
+  .diff .kinds :focus-visible {
+    outline-offset: 0;
   }
 
   .diff .kinds b {

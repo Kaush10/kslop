@@ -236,6 +236,7 @@ kbd {
 
 /* A locked game is still a stop for the arrow keys. */
 .key:disabled,
+.key.main:disabled,
 .key[aria-disabled='true'],
 .key.play.locked {
   background: var(--plate);
@@ -257,7 +258,7 @@ kbd {
 }
 
 a.play:active,
-.key.main:active {
+.key.main:enabled:active {
   box-shadow:
     inset 0 1px #ffffff80,
     0 0 var(--lip);
@@ -442,7 +443,8 @@ a.play:active,
 @media (hover: hover) {
   .topbar nav a:hover,
   .me:hover,
-  .activity li a:hover {
+  .activity li a:hover,
+  .every:hover {
     background: #ffffff14;
     color: #fff;
   }
@@ -1022,6 +1024,30 @@ a.play:active,
   color: var(--accent);
 }
 
+/* One key for every game that can be imported, beside the file's name. It is as wide for either word, so nothing moves. */
+.strip > :has(> .every) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.strip > :has(> .every) > strong {
+  grid-column: 1 / -1;
+}
+
+.every {
+  grid-area: 2 / 2 / span 2;
+  min-width: 86px;
+  min-height: 44px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ash);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+}
+
 .picks {
   flex: 1 0 100%;
   display: grid;
@@ -1092,6 +1118,8 @@ a.play:active,
   width: min(460px, 100vw - 40px);
   margin: auto;
   padding: 24px;
+  /* Focus on the keys at the bottom also brings the room for its ring into view. */
+  scroll-padding-bottom: 24px;
   border: 0;
   border-radius: 10px;
   background: var(--plate);
@@ -1482,6 +1510,11 @@ a.play:active,
     flex-basis: 100%;
   }
 
+  .every {
+    min-width: 66px;
+    font-size: 12px;
+  }
+
   .picks button {
     grid-template-columns: 20px minmax(0, 1fr);
   }
@@ -1497,6 +1530,14 @@ a.play:active,
 
   .confirm .key {
     flex: 1;
+  }
+}
+
+/* On the narrowest phones the words alone leave the longest date its one line. */
+@media (max-width: 359px) {
+  .every {
+    min-width: 52px;
+    box-shadow: none;
   }
 }
 

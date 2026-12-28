@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
@@ -10,7 +10,7 @@ import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut 
 import { ActionKey, preferred, readSave, savedGames, type Side, useExport, useExportAll } from './export'
 import { restorePointerFocus } from './dialog'
 import { discardKeys, focusOn, pageShortcut, shortcut, usingKeyboard } from './focus'
-import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
+import { against, FOREVER, Incoming, type Question, summary, useKeys, versionOf } from './import-ui'
 import google from './logos/google.svg'
 import { leaving, paths, selectSave, type Route } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
@@ -479,8 +479,9 @@ function Comparison({ game, standing, text, later, children }: {
   const here = bytesOf(text)
   const [open, setOpen] = useState(false)
   const toggle = useRef<HTMLButtonElement>(null)
-  const onKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.key.toLowerCase() !== 'c' || event.repeat || !pageShortcut(event) || document.querySelector('dialog[open]')) return
+  // C opens it and puts it away. Escape only puts it away, before it leaves the page.
+  useKeys(() => toggle.current!.closest<HTMLElement>('.strip')!, (event) => {
+    if ((event.key.toLowerCase() !== 'c' && !(open && event.key === 'Escape')) || event.repeat || !pageShortcut(event) || document.querySelector('dialog[open]')) return
     event.preventDefault()
     // Before the table goes, or the focus in it would go too.
     focusOn(toggle.current, { preventScroll: true })
@@ -490,10 +491,6 @@ function Comparison({ game, standing, text, later, children }: {
     // If the strip is taller than the window, keep the control above the fixed tabs.
     reveal(button)
   })
-  useEffect(() => {
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  }, [])
 
   async function compare() {
     const [{ Diff }, { payload }] = await Promise.all([import('./Diff'), fetchSave(game.id, etag)])

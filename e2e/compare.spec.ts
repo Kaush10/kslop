@@ -150,6 +150,66 @@ test('C opens and closes the comparison from anywhere on the page, and only wher
   await expect(differs(page)).toHaveCount(0)
 })
 
+test('Escape puts the comparison away before it leaves Saves, and the review with the focus goes first', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 3, 'hub-1': 10 }) })
+  await openSaves(page, '#nightline-90')
+  const see = button(page, 'See changes')
+  const review = page.getByRole('region', { name: 'Saves to import' })
+  const openReview = async () => {
+    const saves = { 'nightline-90': { source: 'device', save: night({ 'hub-0': 2 }) } }
+    await page.getByLabel('File with every save').setInputFiles({ name: 'saves.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ saves })) })
+    await expect(button(page, 'Import 1 save')).toBeFocused()
+  }
+
+  // From its filter, its table, the key that opened it, and the bar at the top.
+  for (const from of [button(page, 'Changed 1'), differs(page), button(page, 'Hide changes'), page.getByRole('navigation').getByRole('link', { name: 'Saves' })]) {
+    await page.keyboard.press('c')
+    await expect(kinds(page)).toHaveText(['All 2', 'Changed 1', 'Device only 1'])
+    await from.focus()
+    await page.keyboard.press('Escape')
+    await expect(differs(page)).toHaveCount(0)
+    await expect(see).toBeFocused()
+    await expect(see).toHaveCSS('outline-style', 'solid')
+    await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+  }
+
+  await page.keyboard.press('c')
+  await openReview()
+  await page.keyboard.press('Escape')
+  await expect(review).toHaveCount(0)
+  await expect(button(page, 'Import bundle')).toBeFocused()
+  await expect(differs(page)).toBeVisible()
+  await openReview()
+  await button(page, 'All 2').focus()
+  // Held down, it closes one and no more.
+  await page.keyboard.down('Escape')
+  await page.keyboard.down('Escape')
+  await page.keyboard.up('Escape')
+  await expect(differs(page)).toHaveCount(0)
+  await expect(see).toBeFocused()
+  await expect(review).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(review).toHaveCount(0)
+
+  // A comparison opened after the review still answers for its own focus.
+  await openReview()
+  await page.locator('.slot').filter({ hasText: 'Cyberworlds' }).click()
+  await page.locator('.slot').filter({ hasText: 'NIGHTLINE' }).click()
+  await see.press('Enter')
+  await expect(differs(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(differs(page)).toHaveCount(0)
+  await expect(see).toBeFocused()
+  await expect(review).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(review).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(STORE)
+})
+
 test('C keeps the toggle above the tabs even when the changes do not fit', async ({ page, isMobile }) => {
   test.skip(isMobile, 'sets its own size')
   await page.setViewportSize({ width: 390, height: 360 })
@@ -293,6 +353,37 @@ test('a comparison narrows to one kind of difference, and the arrows go in and o
   expect(await page.evaluate(() => scrollY)).toBe(0)
 })
 
+test('the filter keeps each name on one line and its counts in line, down to the narrowest phone', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'sets its own sizes')
+  await signIn(page, newName())
+  const many = (count: number, value: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`run-${i}`, value]))
+  const etag = await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night(many(111, 1), { cars: ['classic', 'coupe'], day: 4 }) })
+  await putSave(page, 'nightline-90', night(many(111, 2), { best: { score: 1200 } }), etag)
+  await openSaves(page, '#nightline-90')
+  await button(page, 'See changes').click()
+  await expect(kinds(page)).toHaveText(['All 114', 'Changed 111', 'Cloud only 1', 'Device only 2'])
+  await expect(kinds(page).first().locator('b')).toHaveCSS('font-variant-numeric', 'tabular-nums')
+  const boxes = () => kinds(page).evaluateAll((pills) => pills.map((pill) => { const { x, width, height } = pill.getBoundingClientRect(); return [x, width, height] }))
+  for (const width of [320, 390, 641, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    expect(await kinds(page).evaluateAll((pills) => pills.map((pill) => {
+      const name = document.createRange()
+      name.selectNode(pill.firstChild!)
+      const words = name.getBoundingClientRect()
+      const box = pill.getBoundingClientRect()
+      return name.getClientRects().length === 1 && words.left >= box.left && words.right <= box.right
+    })), `at ${width}px`).toEqual([true, true, true, true])
+    expect(await differs(page).evaluate((box) => box.scrollWidth - box.clientWidth), `at ${width}px`).toBe(0)
+    await expectNoSidewaysScroll(page)
+    const before = await boxes()
+    await button(page, 'Device only 2').click()
+    await expect(button(page, 'Device only 2')).toHaveAttribute('aria-pressed', 'true')
+    expect(await boxes(), `at ${width}px`).toEqual(before)
+    await button(page, 'All 114').click()
+  }
+})
+
 test('a comparison that cannot be read says so, and works when opened again', async ({ page }) => {
   allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
   await signIn(page, newName())
@@ -343,7 +434,13 @@ test('a game’s page counts sessions on both sides, dates the last one, and goe
   await expect(playbar).toContainText('In cloud just now')
   await expect(playbar).toContainText('2 in the cloud')
   await expect(playbar).toContainText('7 on this device')
-  await expect(playbar.locator('time')).toHaveText('just now')
+  await expect(playbar.locator('time')).toHaveText(['just now', 'just now'])
+  const { updatedAt } = await page.evaluate(async (api) => {
+    const { games } = await (await fetch(`${api}/auth/session?include=saves`, { credentials: 'include' })).json()
+    return games.find(({ gameId }: { gameId: string }) => gameId === 'nightline-90').save
+  }, API)
+  await expect(playbar.locator('time').last()).toHaveAttribute('datetime', new Date(updatedAt).toISOString())
+  await expect(playbar.locator('time').last()).toHaveAttribute('title', /^[A-Z][a-z]{2} \d+, \d{4}/)
   expect(await boxes()).toEqual(before)
   expect(await shifted(page)).toBeLessThanOrEqual(0.001)
   await expectNoSidewaysScroll(page)
@@ -355,6 +452,41 @@ test('a game’s page counts sessions on both sides, dates the last one, and goe
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
   await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toHaveAttribute('aria-expanded', 'true')
   await expect(sync(page)).toContainText('This device has changed since the last sync.')
+})
+
+test('a game’s page says when its save was made, wherever that save is, and nothing moves', async ({ page, viewport }) => {
+  await page.goto(STORE)
+  await expect(page.locator('.me')).toHaveText('Sign in')
+  const save = page.locator('.playbar dl > :last-child')
+  const layout = () => page.locator('.playbar, .playbar .play, .playbar .key, .details').evaluateAll((nodes) =>
+    nodes.map((node) => { const { left, top, width, height } = node.getBoundingClientRect(); return [left, top + scrollY, width, height] }))
+  const at = await page.evaluate(() => Date.now() - 5 * 60_000)
+  const exact = await page.evaluate((at) => new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' }).format(at), at)
+  for (const [width, height] of [[viewport!.width, viewport!.height], [320, 568]] as const) {
+    await page.setViewportSize({ width, height })
+    // Older games keep no time for a save, so the line says where it is instead.
+    await keep(page, { 'cyberworlds.journey': { zenith: { awakened: true } } })
+    await page.evaluate(() => localStorage.removeItem('kslop.sync.cyberworlds.journey'))
+    await page.goto(`${STORE}games/cyberworlds/`)
+    await expect(save).toHaveText('SaveLocal onlySaved on this device')
+    const before = await layout()
+
+    await keep(page, { 'kslop.sync.cyberworlds.journey': { userId: null, etag: null, sent: null, deferred: null, savedAt: at, schemaVersion: 1 } })
+    await page.reload()
+    await expect(save).toHaveText('SaveLocal onlySaved 5 minutes ago')
+    await expect(save.locator('time')).toHaveAttribute('datetime', new Date(at).toISOString())
+    await expect(save.locator('time')).toHaveAttribute('title', exact)
+    expect(await layout(), `at ${width}px`).toEqual(before)
+    expect(await save.locator('dd').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+    await expectNoSidewaysScroll(page)
+  }
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await page.goto(`${STORE}games/cyberworlds/`)
+  await expect(save.locator('.light')).toHaveText('Synced just now')
+  await expect(save.locator('time')).toHaveCount(1)
+  // The exact time is there to read as well, for a player with no mouse to rest on it.
+  await expect(save.locator('small')).toHaveText((await save.locator('time').getAttribute('title'))!)
 })
 
 test('Export save on a game’s page says under the keys how it went, and nothing moves', async ({ page, viewport }) => {
@@ -522,7 +654,8 @@ test('out-of-range dates in storage or the session do not hide the game or its s
   })
   await page.goto(`${STORE}games/nightline-90/`)
   await expect(page.locator('.playbar')).toContainText('2 on this device')
-  await expect(page.locator('.playbar time')).toHaveCount(0)
+  await expect(page.locator('.playbar dl > :first-child')).toHaveText('Last playedNot yet')
+  await expect(page.locator('.playbar time')).toHaveText('just now')
   await page.goto(`${STORE}saves/#nightline-90`)
   await expect(reading(page, 'Saved')).toContainText('This device: Not known')
   const played = Date.UTC(2026, 11, 28, 9)

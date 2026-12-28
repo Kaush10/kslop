@@ -13,10 +13,12 @@ import { frameNamed, useStrip } from './useStrip'
 
 export function GameView({ game, standings }: { game: Game; standings: Standings }) {
   const standing = standings[game.id]
-  const { lastPlayedAt, sessions, progress, cloud, light, status, sync } = standing
+  const { lastPlayedAt, sessions, progress, cloud, device, light, status, sync } = standing
   const played = [sessions.cloud && `${sessions.cloud} in the cloud`, sessions.device && `${sessions.device} on this device`].filter(Boolean)
-  // The longer wording says it all, unless the two copies have moved apart.
+  // When the longer wording only adds the time to the light's own words, the two share its line.
   const settled = status.startsWith(sync)
+  const savedAt = cloud ? cloud.updatedAt : device?.savedAt
+  const when = savedAt && <When time={savedAt} />
   const { about, controls } = DETAILS[game.id]
   const { key, receipt } = useExport(game, standing)
 
@@ -61,14 +63,14 @@ export function GameView({ game, standings }: { game: Game; standings: Standings
           <div>
             <dt>Save</dt>
             <dd>
-              <Light standing={{ light, status: settled ? status : sync }} />
-              <small>{settled ? cloud?.updatedAt && exact(cloud.updatedAt) : status}</small>
+              <Light standing={{ light, status: settled && when ? <span>{sync} {when}</span> : sync }} />
+              <small>{settled ? when && exact(savedAt) : when ? <>{cloud ? 'In cloud' : 'Saved'} {when}</> : status}</small>
             </dd>
           </div>
         </dl>
         <div className="keys">
           {key}
-          {cloud || standing.device ? (
+          {cloud || device ? (
             <Link className="key" to={paths.saveOf(game)}>
               Manage save
             </Link>

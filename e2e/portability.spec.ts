@@ -673,6 +673,55 @@ test('one bad save in a file is shown with the reason, and the others can still 
   expect(await stored(page, 'night-shift.set.3')).toBeNull()
 })
 
+test('one key chooses every game that can be imported or none of them, and stays where it is', async ({ page, isMobile }, info) => {
+  await page.goto(STORE)
+  await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
+  await open(page, 'cyberworlds')
+  const good = { 'nightline-90': { source: 'device', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } }
+  // With one game to import, its own row is enough.
+  await chooseBundle(page, bundleOf({ cyberworlds: good.cyberworlds, 'wirt-dash': { source: 'device', save: progress(1) } }))
+  await expect(button(page, 'Import 1 save')).toBeVisible()
+  await expect(button(page, 'Clear').or(button(page, 'Select all'))).toHaveCount(0)
+
+  // The longest that a date gets.
+  await chooseBundle(page, { exportedAt: new Date(Date.now() - 58 * 60_000).toISOString(), saves: { ...good, 'wirt-dash': { source: 'device', save: progress(1) } } })
+  const [clear, all] = [button(page, 'Clear'), button(page, 'Select all')]
+  const chosen = incoming(page).getByRole('checkbox', { checked: true })
+  const press = (key: typeof clear) => isMobile ? key.tap() : key.click()
+  await expect(chosen).toHaveCount(2)
+  const head = () => incoming(page).locator('strong, .file, .file + p, .every').evaluateAll((nodes) => nodes.slice(0, 4).map((node) => JSON.stringify(node.getBoundingClientRect())))
+  const sizes = isMobile ? [page.viewportSize()!.width] : [320, 390, 834, 1440]
+  for (const width of sizes) {
+    await page.setViewportSize({ width, height: page.viewportSize()!.height })
+    await clear.scrollIntoViewIfNeeded()
+    const before = await head()
+    // The date stays on one line beside it.
+    expect(await incoming(page).locator('.file + p').evaluate((line) => line.clientHeight / parseFloat(getComputedStyle(line).lineHeight)), `at ${width}px`).toBe(1)
+    await press(clear)
+    await expect(chosen).toHaveCount(0)
+    await expect(button(page, 'Import 0 saves')).toBeDisabled()
+    expect(await head(), `at ${width}px`).toEqual(before)
+    await expectNoSidewaysScroll(page)
+    await incoming(page).screenshot({ path: `test-results/screens/bundle-none-${width}-${info.project.name}.png`, scale: 'device' })
+    await press(all)
+    await expect(chosen).toHaveCount(2)
+    expect(await head(), `at ${width}px`).toEqual(before)
+  }
+  await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
+
+  // With some of them chosen, it takes the rest first.
+  await pick(page, 'Cyberworlds').click()
+  await press(all)
+  await expect(chosen).toHaveCount(2)
+  await press(clear)
+  await pick(page, 'Cyberworlds').click()
+  await expect(all).toBeVisible()
+  await button(page, 'Import 1 save').click()
+  await button(page, 'Replace save').click()
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds.')
+  expect(await stored(page, 'nightline90')).toBeNull()
+})
+
 test('when any chosen save changes in another tab, none of the file is imported', async ({ page }) => {
   await page.goto(STORE)
   await keep(page, 'nightline90', DEVICE)
@@ -774,8 +823,18 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(incoming(page)).toHaveCount(0)
   await expect(button(page, 'Import bundle')).toBeFocused()
 
+  // Up from the first game is the key for all of them, which keeps the focus as its word changes.
   await pickFile()
-  await page.keyboard.press('ArrowUp')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp')
+  await expect(button(page, 'Clear')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Select all')).toBeFocused()
+  await expect(button(page, 'Import 0 saves')).toBeDisabled()
+  await page.keyboard.press('Space')
+  await expect(button(page, 'Clear')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(pick(page, 'NIGHTLINE 90')).toBeFocused()
+  await page.keyboard.press('ArrowDown')
   await expect(pick(page, 'Cyberworlds')).toBeFocused()
   await page.keyboard.press('Space')
   await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
