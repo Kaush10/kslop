@@ -33,7 +33,6 @@ const deviceCache = new Map<GameId, { raw: string | null; raws: (string | null)[
 const parsedDevices = new WeakMap<DeviceSave, Record<string, unknown>>()
 const noteCache = new Map<GameId, Memo<SyncNote | null>>()
 const playCache = new Map<GameId, Memo<PlayStats | null>>()
-const launchCache = new Map<GameId, Memo<number>>()
 
 export const parsedDeviceSave = (device: DeviceSave) => parsedDevices.get(device)
 
@@ -45,12 +44,13 @@ function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (
   return value
 }
 
-// A stored integer can still fall outside the range of a JavaScript Date (±8.64e15 ms).
-const localTime = (time: number) => (Math.abs(time) <= 8.64e15 ? Math.trunc(time) || 0 : 0)
+/** Milliseconds in a sync note or backup must fit a JavaScript Date. */
+export const savedTime = (time: unknown) =>
+  typeof time === 'number' && Number.isInteger(time) && time > 0 && time <= 8.64e15 ? time : null
 
-export const readCachedNote = (game: Game) => memo(noteCache, game.id, readRaw(noteKey(noteName(game))), (raw) => {
+export const readCachedNote = (game: Game, raw = readRaw(noteKey(noteName(game)))) => memo(noteCache, game.id, raw, (raw) => {
   const note = parseNoteRaw(raw, game.schemaVersion)
-  if (note?.savedAt) note.savedAt = localTime(note.savedAt) || null
+  if (note) note.savedAt = savedTime(note.savedAt)
   return note
 })
 const readCachedPlay = (id: GameId) => memo(playCache, id, readRaw(playKey(id)), parseLocalPlayRaw)
@@ -91,7 +91,7 @@ export function readDeviceSave(game: Game): DeviceSave | null {
       if (used) record = out
     }
     const text = record ? JSON.stringify(record) : null
-    const note = readCachedNote(game)
+    const note = readCachedNote(game, noteRaw)
     const device = text
       ? {
           text,
@@ -144,7 +144,8 @@ export function standing(game: Game, account: Account): Standing {
   const device = readDeviceSave(game)
   const cloud = record?.save ?? null
   const local = readCachedPlay(game.id)
-  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, localTime(local?.lastPlayedAt ?? 0), readLaunch(game.id)) || null
+  const launched = savedTime(Number(readRaw(LAUNCH_KEYS[game.id])))
+  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, savedTime(local?.lastPlayedAt) ?? 0, launched ?? 0) || null
   const checked = device === record?.checked?.device ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
   const copies = checked?.copies
@@ -204,7 +205,6 @@ function freshness({ status }: Account, device: DeviceSave | null, cloud: Listed
 }
 
 const LAUNCH_KEYS = Object.fromEntries(GAMES.map((game) => [game.id, `kslop.launched.${game.id}`])) as Record<GameId, string>
-const PLAY_KEYS = Object.fromEntries(GAMES.map((game) => [game.id, playKey(game.id)])) as Record<GameId, string>
 
 /** The storefront's own note of the last launch, for games that do not report their sessions yet. */
 export function noteLaunch(id: GameId): void {
@@ -213,15 +213,7 @@ export function noteLaunch(id: GameId): void {
   } catch {}
 }
 
-export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), PLAY_KEYS[game.id], LAUNCH_KEYS[game.id]].flat()))
-
-const parseLaunch = (raw: string | null): number => {
-  if (raw === null) return 0
-  const time = Number(raw)
-  return Number.isSafeInteger(time) ? localTime(time) : 0
-}
-
-const readLaunch = (id: GameId) => memo(launchCache, id, readRaw(LAUNCH_KEYS[id]), parseLaunch)
+export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), playKey(game.id), LAUNCH_KEYS[game.id]].flat()))
 
 const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' })
 

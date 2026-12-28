@@ -1,6 +1,7 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import type { Game } from './catalog'
 import { cloudText } from './check'
+import { shortcut } from './focus'
 import { type DeviceSave, size, type Standing } from './standing'
 import type { Backup } from './sync'
 
@@ -26,45 +27,51 @@ export const versionOf = ({ schemaVersion }: Game, device: DeviceSave | null) =>
  * How a save in a file stands against the one here: by what syncs, then by when each was saved. A file with no time for
  * the save still says when it was made, and the save in it cannot be newer than that.
  */
-export function against({ game, text, savedAt }: Backup, device: DeviceSave, exportedAt = Infinity): Pick<Standing, 'light' | 'status'> {
-  if (cloudText(game, { ...device, text: text! }) === cloudText(game, device)) return { light: 'on', status: 'Same progress as here' }
+export function against({ game, text, save, savedAt, exportedAt }: Backup, device: DeviceSave): Pick<Standing, 'light' | 'status'> {
+  if (cloudText(game, { ...device, text: text ?? JSON.stringify(save) }) === cloudText(game, device)) return { light: 'on', status: 'Same progress as here' }
   const here = device.savedAt
-  const by = here ? (savedAt ?? Math.min(exportedAt, here)) - here : 0
+  const by = here ? (savedAt ?? Math.min(exportedAt ?? here, here)) - here : 0
   return { light: 'warn', status: `${by > 0 ? 'Newer than' : by < 0 ? 'Older than' : 'Differs from'} this device` }
 }
 
 /** What a file holds, before any of it is on this device. */
-export function Incoming({ label, onCancel, children }: { label: string; onCancel(): void; children: ReactNode }) {
-  // Otherwise Escape leaves the page. Held down, it closes one thing.
-  function onKey(event: KeyboardEvent | ReactKeyboardEvent) {
-    if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || document.querySelector('dialog[open]')) return
+export function Incoming({ label, action, onCancel, onImport, disabled, children }: {
+  label: string
+  action: string
+  onCancel(): void
+  onImport(): void
+  disabled?: boolean
+  children: ReactNode
+}) {
+  const strip = useRef<HTMLElement>(null)
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.repeat || !shortcut(event) || document.querySelector('dialog[open]')) return
     event.preventDefault()
     onCancel()
-  }
-  // With the focus elsewhere on the page too. The one it is in, if two are up, has already answered.
-  useEffect(() => {
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
   })
-  // Its key at the bottom takes the focus. On a phone that alone would leave the first games above the screen.
-  const strip = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    strip.current!.scrollIntoView({ block: 'nearest' })
+    const node = strip.current!
+    // Focused review first. Elsewhere, keep the same order even as either review updates.
+    node.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey)
+    // Its key at the bottom takes focus. On a phone that alone leaves the first games above the screen.
+    node.scrollIntoView({ block: 'nearest' })
+    return () => {
+      node.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
   return (
-    <section className="strip" aria-label={label} ref={strip} onKeyDown={onKey}>
+    <section className="strip" aria-label={label} ref={strip}>
       {children}
+      <div className="keys">
+        <button className="key" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="key main" type="button" autoFocus disabled={disabled} onClick={onImport}>
+          {action}
+        </button>
+      </div>
     </section>
   )
 }
-
-export const ImportKeys = ({ onCancel, onImport, disabled, children }: { onCancel(): void; onImport(): void; disabled?: boolean; children: string }) => (
-  <div className="keys">
-    <button className="key" type="button" onClick={onCancel}>
-      Cancel
-    </button>
-    <button className="key main" type="button" autoFocus disabled={disabled} onClick={onImport}>
-      {children}
-    </button>
-  </div>
-)

@@ -36,13 +36,18 @@ export const preloadNav = () =>
           queue.length = 0
         }))
 
+// Some IMEs set keyCode 229 even before the composition flag is set.
+const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
+export const shortcut = (event: KeyboardEvent) =>
+  !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && !composing(event)
+
 export function listenForKeys(onBack: () => void, onHelp: () => void): () => void {
   // Ahead of whatever answers the key, which may move the focus.
-  const onAnyKey = () => {
-    usingKeyboard = true
+  const onAnyKey = (event: KeyboardEvent) => {
+    if (!composing(event) && !/^(Shift|Control|Alt|Meta|AltGraph)$/.test(event.key)) usingKeyboard = true
   }
   const onKey = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+    if (!shortcut(event)) return
     const { key, target } = event
     if (!(target instanceof Element) || target.matches('input, textarea, select') || (target instanceof HTMLElement && target.isContentEditable)) return
     // Page Up and Page Down turn to the game before or after on a game's own page, and still scroll everywhere else. A

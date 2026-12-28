@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
-import { focusOn } from './focus'
+import { focusOn, shortcut } from './focus'
 import { paths } from './router'
 import { ago, inBrief, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
@@ -64,7 +64,7 @@ export function Home({ game, onSelect, standings }: Props) {
         }}
         onKeyDown={(event) => {
           // Alt and an arrow is the browser's own way back.
-          if (event.metaKey || event.ctrlKey || event.altKey) return
+          if (!shortcut(event.nativeEvent)) return
           // Past the last button on either side is the next game.
           const edge = { ArrowLeft: 'data-entry', ArrowRight: 'data-last' }[event.key]
           if (!edge || !event.currentTarget.querySelector(`[${edge}]`)?.contains(document.activeElement)) return

@@ -1,6 +1,7 @@
 import { readD1Migrations } from '@cloudflare/vitest-plugin'
 import { build } from 'esbuild'
 import { convertV4MiniflareOptions, Miniflare, Response } from 'miniflare'
+import { stripVTControlCharacters } from 'node:util'
 import { API, expect, SITE, STORE, test } from './player'
 
 test('Google failures redirect the browser safely and log only the exchange code', async ({ page }) => {
@@ -15,7 +16,7 @@ test('Google failures redirect the browser safely and log only the exchange code
     bindings: { SESSION_SECRET: 'test', GOOGLE_CLIENT_ID: 'test', GOOGLE_CLIENT_SECRET: 'test', API_ORIGIN: API, ALLOWED_ORIGINS: SITE },
     d1Databases: ['DB'],
     outboundService: () => new Response('private upstream response', { status }),
-    handleStructuredLogs: ({ message }) => logs.push(message),
+    handleStructuredLogs: ({ message }) => logs.push(stripVTControlCharacters(message)),
   }))
   try {
     const db = await worker.getD1Database('DB')

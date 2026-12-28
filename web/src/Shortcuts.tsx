@@ -21,7 +21,17 @@ const Caps = ({ keys }: { keys: string[] }) => (
 /** What the keyboard and a controller do on the storefront. The browser keeps focus inside, and gives it back on close. */
 export function Shortcuts({ dialog }: { dialog: RefObject<HTMLDialogElement | null> }) {
   return (
-    <dialog ref={dialog} className="confirm shortcuts" aria-labelledby="shortcuts-title">
+    <dialog
+      ref={dialog}
+      className="confirm shortcuts"
+      aria-labelledby="shortcuts-title"
+      onKeyDown={({ key, isTrusted, currentTarget }) => {
+        // A controller's keys don't get the browser's default scrolling.
+        if (!isTrusted && /^(Arrow|Page)(Up|Down)$/.test(key)) {
+          currentTarget.scrollBy(0, (key.endsWith('Up') ? -1 : 1) * currentTarget.clientHeight)
+        }
+      }}
+    >
       <style>{styles}</style>
       <h2 id="shortcuts-title">Shortcuts</h2>
       <table>
