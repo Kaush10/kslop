@@ -101,7 +101,8 @@ export function lastLink(): HTMLElement | undefined {
 }
 
 export function navigate(path: string, link?: HTMLElement): void {
-  if (path === location.pathname + location.hash) {
+  // On Saves, the way to the page itself is no reason to forget which save is open.
+  if (path === location.pathname || path === location.pathname + location.hash) {
     if (!leaving) moves++
     return
   }

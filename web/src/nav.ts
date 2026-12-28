@@ -158,6 +158,19 @@ export function moveFocus(direction: Direction): boolean {
 }
 
 /**
+ * Opens the save in a slot. Focus beside the slots stays there, on the same control if this save has it too. From anywhere
+ * else it goes to the slot.
+ */
+function openSave(slot: HTMLElement) {
+  const from = document.activeElement?.closest<HTMLElement>('.inspector *')
+  slot.click()
+  const inspector = document.querySelector('.inspector')!
+  inspector.scrollIntoView({ block: 'nearest' })
+  const find = (what: string) => inspector.querySelector<HTMLElement>(what)
+  focusOn(from ? (find(`[data-resume="${from.dataset.resume}"]:not(:disabled, [aria-selected=false])`) ?? find('[data-entry]')) : slot)
+}
+
+/**
  * Turns to a game. In the Library, focus on PLAY or Details stays there, and from anywhere else it goes to the game's
  * card. A game's own page gives way to the next one, which starts on its PLAY.
  */
@@ -168,6 +181,12 @@ function turnTo(key: string): boolean {
     const beside = document.querySelector<HTMLAnchorElement>(`.siblings [rel=${key === 'PageUp' ? 'prev' : 'next'}]`)
     if (beside) {
       navigate(beside.pathname)
+      return true
+    }
+    const slots = [...document.querySelectorAll<HTMLElement>('.slot')]
+    const slot = slots.at((slots.findIndex((node) => node.ariaExpanded === 'true') + (key === 'PageUp' ? -1 : 1)) % slots.length)
+    if (slot) {
+      openSave(slot)
       return true
     }
   }

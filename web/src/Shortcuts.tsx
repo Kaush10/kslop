@@ -5,7 +5,7 @@ const SHORTCUTS: [does: string, keyboard: string[], gamepad: string[]][] = [
   ['Move', ['←', '→', '↑', '↓'], ['D-pad', 'Left stick']],
   ['First or last in a row', ['Home', 'End'], []],
   ['Switch game in Library', ['1–4'], ['LB', 'RB']],
-  ['Switch game on its page', ['PgUp', 'PgDn'], ['LB', 'RB']],
+  ['Switch game page or save', ['PgUp', 'PgDn'], ['LB', 'RB']],
   ['Switch full-screen picture', ['←', '→'], ['LB', 'RB']],
   ['Jump to picture', ['1–9', 'Home', 'End'], []],
   ['Compare save copies', ['C'], []],

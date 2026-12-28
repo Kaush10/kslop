@@ -790,14 +790,14 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1–4LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Switch full-screen picture←→LBRB', 'Jump to picture1–9HomeEndNone', 'Compare save copiesCNone', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1–4LBRB', 'Switch game page or savePgUpPgDnLBRB', 'Switch full-screen picture←→LBRB', 'Jump to picture1–9HomeEndNone', 'Compare save copiesCNone', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
     await page.waitForTimeout(300)
     await page.screenshot({ path: `test-results/screens/shortcuts-${info.project.name}.png`, scale: 'device' })
     if (!info.project.use.isMobile) {
-      for (const width of [320, 390, 520, 1440]) {
+      for (const width of [320, 360, 390, 520, 640, 834, 1024, 1440]) {
         await page.setViewportSize({ width, height: 600 })
         expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
       }
@@ -1092,8 +1092,7 @@ test.describe('a controller', () => {
     const remove = page.getByRole('button', { name: 'Delete cloud save' })
     await press(page, RIGHT)
     await press(page, DOWN)
-    await press(page, RIGHT)
-    await press(page, RIGHT)
+    for (let i = 0; i < 3; i++) await press(page, RIGHT)
     await expect(remove).toBeFocused()
     await press(page, A)
     await expect(page.getByRole('button', { name: 'Keep it' })).toBeFocused()
@@ -1199,6 +1198,37 @@ test.describe('a controller', () => {
     }
     await press(page, B)
     await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  })
+
+  test('the shoulders go round the saves from beside them, do nothing under a dialog, and B leaves in one press', async ({ page }) => {
+    const [LB, RB] = [4, 5]
+    await openLibrary(page)
+    await keep(page, { nightline90: { career: { credits: 1 } }, 'cyberworlds.journey': { zenith: { awakened: true } } })
+    await openLibrary(page)
+    await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).click()
+    await expect(page.getByRole('heading', { name: 'What you see in a game' })).toBeVisible()
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    for (const [button, game, id] of [[RB, 'Cyberworlds', 'cyberworlds'], [LB, 'NIGHTLINE 90', 'nightline-90'], [LB, 'Wirt Dash', 'wirt-dash'], [RB, 'NIGHTLINE 90', 'nightline-90']] as const) {
+      await press(page, button)
+      await expect(slot(page, game)).toHaveAttribute('aria-expanded', 'true')
+      await expect(slot(page, game)).toBeFocused()
+      await expect(page).toHaveURL(`${STORE}saves/#${id}`)
+    }
+    const remove = page.getByRole('button', { name: 'Delete from this device' })
+    await remove.focus()
+    await press(page, RB)
+    await expect(slot(page, 'Cyberworlds')).toHaveAttribute('aria-expanded', 'true')
+    await expect(remove).toBeFocused()
+    await press(page, A)
+    await expect(page.getByRole('dialog', { name: 'Delete the Cyberworlds save from this device?' })).toBeVisible()
+    await press(page, RB)
+    await expect(page).toHaveURL(`${STORE}saves/#cyberworlds`)
+    await press(page, B)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(remove).toBeFocused()
+    await press(page, B)
+    await expect(page).toHaveURL(STORE)
   })
 
   test('a narrow page shows the controls of the controller that is connected, until told otherwise', async ({ page }) => {

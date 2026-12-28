@@ -79,6 +79,38 @@ test('each line has its status, size and version, and the exact times', async ({
   await page.unrouteAll({ behavior: 'wait' })
 })
 
+test('the Spotlight and the cards have the exact time a game was played, under the mouse too', async ({ page, isMobile }) => {
+  await page.clock.setFixedTime(at(28, 12))
+  await page.goto(STORE)
+  await keep(page, {
+    'fuhdev.ride.v1': { route: 2 },
+    'kslop.play.fuhdev': { lastPlayedAt: at(27, 10, 30), sessions: 1, summary: null },
+    'kslop.play.cyberworlds': { lastPlayedAt: at(28, 9), sessions: 1, summary: null },
+  })
+  await page.reload()
+  const card = (game: string) => page.locator('.card').filter({ hasText: game })
+  for (const [place, says, title, iso] of [
+    [page.locator('.readout'), 'yesterday', /^Dec 27, 2026(,| at) 10:30\sAM$/, '2026-12-27T10:30:00.000Z'],
+    [card('Fuh You Dev Tycoon'), 'yesterday', /^Dec 27, 2026(,| at) 10:30\sAM$/, '2026-12-27T10:30:00.000Z'],
+    [card('Cyberworlds'), '3 hours ago', /^Dec 28, 2026(,| at) 9:00\sAM$/, '2026-12-28T09:00:00.000Z'],
+  ] as const) {
+    const time = place.locator('time').filter({ visible: true })
+    // The Spotlight on a phone has no room for it. Its card does.
+    await expect(time).toHaveText(says)
+    await expect(time).toHaveAttribute('title', title)
+    await expect(time).toHaveAttribute('datetime', iso)
+    if (isMobile) continue
+    // Nothing lies over it, or its title would never show.
+    await time.scrollIntoViewIfNeeded()
+    expect(await time.evaluate((node) => {
+      const { left, top, width, height } = node.getBoundingClientRect()
+      return document.elementFromPoint(left + width / 2, top + height / 2) === node
+    })).toBe(true)
+  }
+  await expect(card('Cyberworlds').getByRole('link').first()).toHaveAccessibleName(/Played 3 hours ago/)
+  await expect(card('NIGHTLINE 90').locator('time')).toHaveCount(0)
+})
+
 test('a line on the Library opens that save, or the game when there is none', async ({ page }) => {
   await page.goto(STORE)
   await keep(page, { 'night-shift.set.3': { best: { 1: 41 } } })

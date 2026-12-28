@@ -190,9 +190,18 @@ kbd {
 /* Keys */
 
 .keys {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+/* In the space below the keys, so that nothing moves when it comes. */
+.keys > [role='status'] {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  font-size: 14px;
 }
 
 .key {
@@ -227,6 +236,7 @@ kbd {
 
 /* A locked game is still a stop for the arrow keys. */
 .key:disabled,
+.key[aria-disabled='true'],
 .key.play.locked {
   background: var(--plate);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -274,7 +284,7 @@ a.play:active,
 }
 
 @media (hover: hover) {
-  .key:enabled:hover,
+  .key:enabled:not([aria-disabled='true']):hover,
   a.key:hover {
     filter: brightness(1.12);
   }
@@ -636,6 +646,7 @@ a.play:active,
 
 .shot::after {
   content: '';
+  pointer-events: none;
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -816,8 +827,8 @@ a.play:active,
 
 .inspector {
   grid-area: 1 / 2 / -1 / 3;
-  /* Below 1024px its slot is right above it, and stays in view with it. */
-  scroll-margin-top: 100px;
+  /* Below 1024px its slot is right above it, and stays in view with it. So does the line under its keys. */
+  scroll-margin: 100px 0 26px;
   display: grid;
   align-content: start;
   gap: 16px;
@@ -1442,8 +1453,15 @@ a.play:active,
     gap: 2px;
   }
 
+  .saves > header .key,
   .inspector .key {
     flex: 1;
+    padding: 0 12px;
+  }
+
+  /* Its label is longer for one copy than for the other, and the rows are the same for both. */
+  .inspector > .keys > .danger {
+    flex-basis: 100%;
   }
 
   .strip .keys {
@@ -1461,11 +1479,6 @@ a.play:active,
 
   .activity ul {
     column-gap: 14px;
-  }
-
-  .saves > header .key {
-    flex: 1;
-    padding: 0 12px;
   }
 
   .saves > header .keys {

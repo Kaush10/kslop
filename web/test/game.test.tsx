@@ -195,7 +195,7 @@ describe('Export save', () => {
     const { Saves } = await import('../src/Saves')
     const { getAccount } = await import('../src/account')
     const account = getAccount()
-    await act(async () => root.render(<Saves first={undefined} account={account} standings={allStandings(account)} />))
+    await act(async () => root.render(<Saves route={{ view: 'saves', game: undefined }} account={account} standings={allStandings(account)} />))
     const button = document.querySelector<HTMLButtonElement>('[data-resume=export-all]')!
     act(() => {
       button.click()
