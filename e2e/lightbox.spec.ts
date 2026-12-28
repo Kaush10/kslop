@@ -259,6 +259,7 @@ test('the thumbnails stay put from one caption to the next on a phone', async ({
     places[width] = tops.size
   }
   expect(places).toEqual({ 320: 1, 390: 1, 640: 1 })
+  await expect(page.locator('.caption small')).toHaveCSS('font-variant-numeric', 'tabular-nums')
   expect(widths.size).toBe(1)
 })
 

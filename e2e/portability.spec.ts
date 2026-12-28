@@ -42,7 +42,8 @@ function offerFile(page: Page, contents: unknown) {
 }
 
 const choose = (page: Page, save: unknown, name?: string) => page.getByLabel(/ save file$/).setInputFiles(jsonFile(save, name))
-const chooseBundle = (page: Page, bundle: unknown, name = 'kslop-saves-2026-12-25T10-30-00.json') =>
+const bundleName = 'kslop-saves-2026-12-25T10-30-00.json'
+const chooseBundle = (page: Page, bundle: unknown, name = bundleName) =>
   page.getByLabel('File with every save').setInputFiles(jsonFile(bundle, name))
 const incoming = (page: Page) => page.getByRole('region', { name: 'Saves to import' })
 const pick = (page: Page, name: string) => incoming(page).getByRole('checkbox', { name })
@@ -419,6 +420,75 @@ test('a pending upload cannot answer a request to delete the device copy', async
   await expect(tab(page, /^This device/)).toContainText('No save')
 })
 
+test('a pending upload stays locked only on its own game when switching saves', async ({ page }) => {
+  await signIn(page, newName())
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  const url = `${API}/api/saves/nightline-90`
+  const release = await hold(page, url)
+  const started = page.waitForRequest(url)
+  await button(page, 'Upload to cloud').click()
+  await started
+  try {
+    await page.keyboard.press('PageDown')
+    await expect(slot(page, 'Cyberworlds')).toHaveAttribute('aria-expanded', 'true')
+    await expect(button(page, 'Import JSON')).toBeEnabled()
+    await page.keyboard.press('PageUp')
+    await expect(button(page, 'Import JSON')).toBeDisabled()
+    await expect(button(page, 'Delete from this device')).toBeDisabled()
+    await expect(button(page, 'Upload to cloud')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(slot(page, 'NIGHTLINE')).toContainText('Synced')
+  await expect(button(page, 'Import JSON')).toBeEnabled()
+})
+
+test('a confirmed upload stays locked across Back and Forward', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await signIn(page, newName())
+  await keep(page, 'nightline90', DEVICE)
+  await putSave(page, 'nightline-90', progress(1), undefined, 2)
+  await page.reload()
+  await expect(page.locator('.card').first()).toContainText('Copies differ')
+  await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).click()
+  await button(page, 'Upload to cloud').click()
+  const url = `${API}/api/saves/nightline-90`
+  const release = await hold(page, url)
+  const started = page.waitForRequest((request) => request.url() === url && request.method() === 'PUT')
+  try {
+    await button(page, 'Replace cloud save').click()
+    await started
+    await page.goBack()
+    await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+    await page.goForward()
+    await expect(button(page, 'Upload to cloud')).toBeDisabled()
+    await expect(button(page, 'Delete cloud save')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(slot(page, 'NIGHTLINE')).toContainText('Synced')
+})
+
+test('leaving a restore releases its slot before the old read finishes', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', JOURNEY)
+  await open(page, 'cyberworlds')
+  await expect(page.getByRole('tabpanel')).toContainText('zenith')
+  const url = `${API}/api/saves/cyberworlds`
+  const release = await hold(page, url)
+  const started = page.waitForRequest(url)
+  try {
+    await button(page, 'Restore from cloud').click()
+    await started
+    await slot(page, 'NIGHTLINE').click()
+    await slot(page, 'Cyberworlds').click()
+    await expect(button(page, 'Import JSON')).toBeEnabled()
+  } finally {
+    release()
+  }
+})
+
 test('an account switch discards the previous player’s import confirmation', async ({ page }) => {
   await signIn(page, newName())
   await keep(page, 'nightline90', DEVICE)
@@ -609,6 +679,29 @@ test('each game in a file says how it stands against this device, and nothing ab
   await expect(pick(page, 'NIGHTLINE 90')).toBeInViewport({ ratio: 1 })
 })
 
+test('a signed-in phone keeps Import above the tabs even when the four-game review needs scrolling', async ({ page, viewport }) => {
+  test.skip(viewport?.width !== 390, 'phone layout')
+  await signIn(page, newName())
+  await page.goto(`${STORE}saves/`)
+  await expect(page.locator('.account')).toHaveAttribute('data-status', 'signed-in')
+  offerFile(page, bundleOf({
+    'nightline-90': { source: 'cloud', save: progress(3) },
+    cyberworlds: { source: 'cloud', save: JOURNEY },
+    fuhdev: { source: 'device', save: RIDE },
+    'wirt-dash': { source: 'device', save: { best: { 1: 41.2 } } },
+  }))
+  for (const [width, height] of [[390, 844], [320, 568]] as const) {
+    await page.setViewportSize({ width, height })
+    await button(page, 'Import bundle').click()
+    const action = button(page, 'Import 4 saves')
+    await expect(action).toBeFocused()
+    if (width === 390) await expect(incoming(page).getByText('Choose what to import')).toBeInViewport({ ratio: 1 })
+    const box = (await action.boundingBox())!
+    expect(box.y + box.height).toBeLessThan((await page.locator('.topbar nav').boundingBox())!.y)
+    await page.keyboard.press('Escape')
+  }
+})
+
 test('a file with every save, imported signed out, leaves a save with the player it was kept for', async ({ page }) => {
   await signIn(page, newName())
   await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
@@ -693,7 +786,7 @@ test('one key chooses every game that can be imported or none of them, and stays
   const sizes = isMobile ? [page.viewportSize()!.width] : [320, 390, 834, 1440]
   for (const width of sizes) {
     await page.setViewportSize({ width, height: page.viewportSize()!.height })
-    await clear.scrollIntoViewIfNeeded()
+    await incoming(page).scrollIntoViewIfNeeded()
     const before = await head()
     // The date stays on one line beside it.
     expect(await incoming(page).locator('.file + p').evaluate((line) => line.clientHeight / parseFloat(getComputedStyle(line).lineHeight)), `at ${width}px`).toBe(1)
@@ -789,13 +882,15 @@ test('both reviews use the export time when the entry has no time of its own', a
   await expect(page.getByRole('region', { name: 'Save to import' })).toContainText('Older than this device')
 })
 
-test('a file with every save, opened under one game, gives that game its own save', async ({ page }) => {
+test('a file with every save, opened under one game, gives that game its own save', async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 320, height: 568 })
   await page.goto(STORE)
   await open(page, 'cyberworlds')
-  await choose(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
+  await choose(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }), bundleName)
   const preview = page.getByRole('region', { name: 'Save to import' })
   await expect(preview).toContainText('2 of 7 worlds')
   await expect(preview).toContainText('Only the Cyberworlds save is taken from this file.')
+  await expectNoSidewaysScroll(page)
   await button(page, 'Import save').click()
   await expect(notice(page)).toHaveText('Imported to this device.')
   expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
@@ -864,6 +959,25 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
 })
 
+test('an import cannot be changed or cancelled after the write while the account refreshes', async ({ page }) => {
+  await open(page, 'nightline-90')
+  await chooseBundle(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
+  const release = await hold(page, `${API}/auth/session?*`)
+  try {
+    await button(page, 'Import 2 saves').click()
+    expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
+    await page.keyboard.press('Escape')
+    await expect(button(page, 'Clear')).toBeDisabled()
+    await expect(pick(page, 'Cyberworlds')).toBeDisabled()
+    await expect(button(page, 'Cancel')).toBeDisabled()
+    await expect(button(page, 'Import 2 saves')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
+  await expect(button(page, 'Import bundle')).toBeFocused()
+})
+
 test('a replacement cannot be cancelled after the write while the account refreshes', async ({ page }) => {
   await page.goto(STORE)
   await keep(page, 'nightline90', DEVICE)
@@ -927,9 +1041,16 @@ test('Escape closes the file being reviewed from anywhere on the page, one at a 
     await expect(button(page, 'Import save')).toBeFocused()
   }
 
-  // The confirmation goes first, then the review that has focus.
+  // Escape in an editable field belongs to that field.
   await both()
-  await page.keyboard.press('Enter')
+  await page.evaluate(() => document.querySelector('main')!.insertAdjacentHTML('beforeend', '<input type="search">'))
+  const field = page.getByRole('searchbox')
+  await field.press('Escape')
+  await expect(field).toBeFocused()
+  await expect(incoming(page)).toBeVisible()
+
+  // The confirmation goes first, then the review that has focus.
+  await button(page, 'Import save').press('Enter')
   await expect(button(page, 'Keep it')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(button(page, 'Import save')).toBeFocused()

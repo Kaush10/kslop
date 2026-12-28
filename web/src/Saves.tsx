@@ -9,7 +9,7 @@ import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
 import { ActionKey, preferred, readSave, savedGames, type Side, useExport, useExportAll } from './export'
 import { restorePointerFocus } from './dialog'
-import { discardKeys, focusOn, pageShortcut, shortcut, usingKeyboard } from './focus'
+import { discardKeys, focusOn, shortcut, usingKeyboard } from './focus'
 import { against, FOREVER, Incoming, type Question, summary, useKeys, versionOf } from './import-ui'
 import google from './logos/google.svg'
 import { leaving, paths, selectSave, type Route } from './router'
@@ -104,7 +104,7 @@ interface Notice {
 }
 
 function Header({ user, standings }: { user: User | null; standings: Standings }) {
-  const { message, setNotice, start, dialog, incoming, cancel, fileKey, finish } = useActions(async (file) => {
+  const { message, setNotice, start, working, dialog, incoming, cancel, fileKey, finish } = useActions(async (file) => {
     const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
     const bundle = await readBundle(file)
     return typeof bundle === 'string' ? bundle : { bundle, Panel }
@@ -135,6 +135,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
       {incoming && (
         <incoming.Panel
           bundle={incoming.bundle}
+          working={working}
           user={user}
           standings={standings}
           onCancel={cancel}
@@ -304,7 +305,7 @@ function Confirm({ question, onClose }: { question: Question; onClose(): void })
 const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Check and try again.', failed: true }
 
 /** Runs what the player chose, and says how it went. `rest` is where the keyboard goes if the key it was on has gone. */
-function useActions<T extends object>(read: (file: File) => Promise<T | string>, rest?: () => HTMLElement | null) {
+function useActions<T extends object>(read: (file: File) => Promise<T | string>, rest?: () => HTMLElement | null, initialUpload?: Promise<boolean>) {
   const importKey = useRef<HTMLButtonElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const [incoming, setIncoming] = useState<T>()
@@ -312,7 +313,11 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
   const { ask, dialog, asked } = useQuestion()
   // A new file owns its own work, even if the previous import is still refreshing the account.
   const selection = useRef(0)
-  const [working, setWorking] = useState(false)
+  const [working, setWorking] = useState(!!initialUpload)
+  useEffect(() => {
+    const unlock = () => setWorking(false)
+    initialUpload?.then(unlock, unlock)
+  }, [])
 
   useEffect(() => {
     // A delete that worked leaves no notice, but may have disabled its own key.
@@ -481,7 +486,7 @@ function Comparison({ game, standing, text, later, children }: {
   const toggle = useRef<HTMLButtonElement>(null)
   // C opens it and puts it away. Escape only puts it away, before it leaves the page.
   useKeys(() => toggle.current!.closest<HTMLElement>('.strip')!, (event) => {
-    if ((event.key.toLowerCase() !== 'c' && !(open && event.key === 'Escape')) || event.repeat || !pageShortcut(event) || document.querySelector('dialog[open]')) return
+    if (event.key.toLowerCase() !== 'c' && !(open && event.key === 'Escape')) return
     event.preventDefault()
     // Before the table goes, or the focus in it would go too.
     focusOn(toggle.current, { preventScroll: true })
@@ -541,6 +546,9 @@ function Comparison({ game, standing, text, later, children }: {
   )
 }
 
+// The slot can be reopened before the server answers. Only uploads outlive their inspector.
+const uploads = new Map<string, Promise<boolean>>()
+
 function Inspector({ game, account, standings }: { game: Game; account: Account; standings: Standings }) {
   const standing = standings[game.id]
   const { cloud, device, copies } = standing
@@ -549,10 +557,12 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const [lifetime] = useState(() => new AbortController())
   useEffect(() => () => lifetime.abort(), [lifetime])
   const tabs = useRef<HTMLDivElement>(null)
+  const slot = `${user?.id}/${game.id}`
   // The copy that was changed is the place to carry on from.
   const { message, setNotice, start, working, dialog, incoming: backup, cancel, fileKey, finish } = useActions(
     (file) => readBackup(game, file),
     () => tabs.current!.querySelector<HTMLElement>('[data-entry]'),
+    uploads.get(slot),
   )
   const side = picked ?? preferred(standing)
 
@@ -597,7 +607,11 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         keep: cloud ? 'Keep cloud save' : 'Keep separate',
         act: cloud ? 'Replace cloud save' : 'Upload save',
         failure: 'Could not upload the save. Check your connection and try again.',
-        run: () => finish(uploadDevice(game, user!, body, standing), 'Uploaded to the cloud.', () => setPicked('cloud')),
+        run() {
+          const pending = uploadDevice(game, user!, body, standing).finally(() => uploads.delete(slot))
+          uploads.set(slot, pending)
+          return finish(pending, 'Uploaded to the cloud.', () => setPicked('cloud'))
+        },
       },
       !!cloud || !!elsewhere,
     )
@@ -652,12 +666,12 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const canUpload = apart && device && cloudText(game, device)
   const canRestore = apart && cloud
   const uploadKey = (
-    <button className="key" type="button" onClick={upload}>
+    <button className="key" type="button" disabled={working} onClick={upload}>
       Upload to cloud
     </button>
   )
   const restoreKey = (
-    <button className="key" type="button" onClick={replace}>
+    <button className="key" type="button" disabled={working} onClick={replace}>
       Restore from cloud
     </button>
   )
@@ -702,7 +716,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       </pre>
       {backup ? (
         // Its own element, so that its key takes the focus when it replaces the sync controls.
-        <Incoming label="Save to import" onCancel={cancel} onImport={replace} action="Import save">
+        <Incoming label="Save to import" working={working} onCancel={cancel} onImport={replace} action="Import save">
           <div>
             <strong>{summary(backup)}</strong>
             <p className="file">{backup.name}</p>

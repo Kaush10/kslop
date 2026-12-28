@@ -41,13 +41,14 @@ interface Props {
   bundle: Bundle
   user: User | null
   standings: Standings
+  working: boolean
   onCancel(): void
   /** `run` resolves false when a save changed meanwhile and nothing was imported. */
   onImport(question: Omit<Question, 'run'>, ask: boolean, run: () => Promise<boolean>, done: string): void
 }
 
 /** Which of the saves in a file to import, and what each would replace. */
-export function BundlePanel({ bundle: { name, exportedAt, entries }, user, standings, onCancel, onImport }: Props) {
+export function BundlePanel({ bundle: { name, exportedAt, entries }, user, standings, working, onCancel, onImport }: Props) {
   const [skipped, setSkipped] = useState<Game[]>([])
   function toggle(game: Game) {
     setSkipped((games) => games.includes(game) ? games.filter((other) => other !== game) : [...games, game])
@@ -91,6 +92,7 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
   return (
     <Incoming
       label="Saves to import"
+      working={working}
       action={`Import ${chosen.length} ${chosen.length === 1 ? 'save' : 'saves'}`}
       onCancel={onCancel}
       onImport={bringIn}
@@ -105,7 +107,7 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
           </p>
         )}
         {good.length > 1 && (
-          <button className="every" type="button" onClick={() => setSkipped(every ? good.map(({ game }) => game) : [])}>
+          <button className="every" type="button" disabled={working} onClick={() => setSkipped(every ? good.map(({ game }) => game) : [])}>
             {every ? 'Clear' : 'Select all'}
           </button>
         )}
@@ -120,6 +122,7 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
               <button
                 type="button"
                 role="checkbox"
+                disabled={working}
                 aria-checked={on}
                 aria-disabled={bad || undefined}
                 onClick={bad ? undefined : () => toggle(game)}

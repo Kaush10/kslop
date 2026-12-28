@@ -110,11 +110,6 @@ it('leads from each game to the ones either side of it, round both ends', async 
   ])
 })
 
-it('keeps the screenshot counter in tabular figures', async () => {
-  await open()
-  expect(getComputedStyle(document.querySelector('.caption small')!).fontVariantNumeric).toBe('tabular-nums')
-})
-
 it('keeps the minimum target size for the screenshot numbers on phones', async () => {
   const sheet = new CSSStyleSheet()
   sheet.replaceSync((await import('../src/lightbox.css?inline')).default)

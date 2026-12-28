@@ -836,7 +836,11 @@ test.describe('the shortcuts sheet', () => {
   test('shows the whole ring round Close, whether or not every row fits', async ({ page, isMobile }) => {
     test.skip(isMobile, 'sets its own sizes')
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    for (const [width, height, fits] of [[320, 568, false], [320, 600, true], [390, 600, true], [390, 760, false], [1440, 540, false], [1440, 600, true], [1440, 720, true]] as const) {
+    for (const [width, height, fits] of [
+      [320, 568, false], [320, 600, true], [320, 760, true], [320, 844, true],
+      [390, 600, true], [390, 745, true], [390, 760, true], [390, 790, true],
+      [1440, 540, false], [1440, 600, true], [1440, 720, true],
+    ] as const) {
       await page.setViewportSize({ width, height })
       // The sheet keeps its scroll between openings, so each size starts on a new page.
       await openLibrary(page)
@@ -852,7 +856,7 @@ test.describe('the shortcuts sheet', () => {
         return {
           fits: box.scrollHeight === box.clientHeight,
           wide: box.scrollWidth - box.clientWidth,
-          whole: inner.bottom + ring <= outer.bottom && inner.left - ring >= outer.left && inner.right + ring <= outer.right,
+          whole: inner.top - ring >= outer.top && inner.bottom + ring <= outer.bottom && inner.left - ring >= outer.left && inner.right + ring <= outer.right,
         }
       }), `at ${width}x${height}`).toEqual({ fits, wide: 0, whole: true })
     }

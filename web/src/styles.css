@@ -44,7 +44,11 @@
   scroll-padding-bottom: calc(var(--legend) + var(--tabs) + 16px);
   background: var(--obsidian);
   color: var(--bone);
-  font: 450 16px/1.5 Archivo, system-ui, sans-serif;
+  /* The minifier can move a font shorthand after the numeric variant and reset it. */
+  font-family: Archivo, system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 450;
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
@@ -922,6 +926,7 @@ a.play:active,
 .strip {
   display: flex;
   flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 14px 24px;
@@ -1517,6 +1522,7 @@ a.play:active,
 
   .picks button {
     grid-template-columns: 20px minmax(0, 1fr);
+    line-height: 1.25;
   }
 
   .picks svg {
@@ -1530,6 +1536,14 @@ a.play:active,
 
   .confirm .key {
     flex: 1;
+  }
+}
+
+/* A minute tick can wrap either time onto a second line. */
+@media (max-width: 389px) {
+  .card .light[data-light='on'],
+  .card a > .played {
+    min-height: 2lh;
   }
 }
 
