@@ -1,0 +1,294 @@
+import type { Page, TestInfo } from '@playwright/test'
+import { allowConsole, expect, expectNoSidewaysScroll, shifted, STORE, test, watchShifts } from './player'
+
+const CAPTIONS = [
+  'Yelling down the aisle of the 22 Illini',
+  'The bus from the side at sunset, with an echo reaching the back row',
+  'The echo ring closing on Dev and his friends',
+  'A hit lands in the fight outside McDonald’s',
+]
+const CHUNK = /\/Lightbox-/
+
+const box = (page: Page) => page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
+const trigger = (page: Page) => page.getByRole('button', { name: /^View full screen/ })
+const thumb = (page: Page, index: number) => page.locator('.thumbs button').nth(index)
+const step = (page: Page, name: 'Previous' | 'Next') => box(page).getByRole('button', { name: `${name} screenshot` })
+
+async function openGame(page: Page) {
+  await page.goto(`${STORE}games/fuhdev/`, { waitUntil: 'networkidle' })
+  await trigger(page).scrollIntoViewIfNeeded()
+}
+
+/** The words and the picture on screen agree. */
+async function expectFrame(page: Page, index: number) {
+  await expect(box(page).locator('.bar')).toContainText(`${index + 1} / 4`)
+  await expect(box(page).locator('.bar p')).toHaveText(CAPTIONS[index]!)
+  await expect(box(page).getByRole('img', { name: CAPTIONS[index]! })).toBeInViewport({ ratio: 0.99 })
+}
+
+/** The page is on a frame: its picture fills the reel, and the caption, the thumbnail and the button all name it. */
+async function expectReel(page: Page, index: number) {
+  await expect.poll(() => page.locator('.reel').evaluate((reel) => reel.scrollLeft / reel.clientWidth)).toBeCloseTo(index, 1)
+  await expect(page.locator('.caption')).toHaveText(CAPTIONS[index]!)
+  await expect(thumb(page, index)).toHaveAttribute('aria-current', 'true')
+  await expect(trigger(page)).toHaveAccessibleName(`View full screen: ${CAPTIONS[index]}`)
+}
+
+const shot = async (page: Page, info: TestInfo, name: string) => {
+  // Long enough for the ring and the fade to finish.
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `test-results/screens/lightbox-${name}-${info.project.name}.png`, scale: 'device' })
+}
+
+test('a click or a tap opens the frame on show, and closing leaves the page on the last one', async ({ page, isMobile }, info) => {
+  await watchShifts(page)
+  await openGame(page)
+  const press = (target: ReturnType<typeof trigger>) => (isMobile ? target.tap() : target.click())
+  await shot(page, info, 'reel')
+  await press(thumb(page, 1))
+  await expectReel(page, 1)
+
+  await press(trigger(page))
+  await expectFrame(page, 1)
+  // The ring is for keys, not for a finger or a mouse.
+  await expect(step(page, 'Next')).toBeFocused()
+  expect(await page.evaluate(() => document.activeElement!.matches(':focus-visible'))).toBe(false)
+  const scrolled = await page.evaluate(() => scrollY)
+  await expectNoSidewaysScroll(page)
+  await shot(page, info, 'open')
+
+  // The picture is whole, keeps its shape, and stays where it is from one caption to the next.
+  const picture = (index: number) => box(page).getByRole('img', { name: CAPTIONS[index]! }).boundingBox()
+  const before = (await picture(1))!
+  expect(before.width / before.height).toBeCloseTo(1.6, 2)
+  await press(step(page, 'Next'))
+  await press(step(page, 'Next'))
+  await expectFrame(page, 3)
+  expect(await picture(3)).toEqual(before)
+  await press(step(page, 'Next'))
+  await expectFrame(page, 0)
+  await press(step(page, 'Previous'))
+  await expectFrame(page, 3)
+  await shot(page, info, 'stepped')
+
+  await press(box(page).getByRole('button', { name: 'Close' }))
+  await expect(box(page)).toHaveCount(0)
+  await expect(trigger(page)).toBeFocused()
+  await expectReel(page, 3)
+  expect(await trigger(page).evaluate((node) => node.matches(':focus-visible'))).toBe(false)
+  await shot(page, info, 'closed')
+  expect(await page.evaluate(() => scrollY)).toBe(scrolled)
+  expect(await shifted(page)).toBeLessThanOrEqual(0.01)
+})
+
+test('the space around a picture closes it, and the picture does not', async ({ page, isMobile }) => {
+  await openGame(page)
+  await trigger(page).click()
+  await expectFrame(page, 0)
+  const picture = box(page).getByRole('img', { name: CAPTIONS[0]! })
+  await picture.click()
+  await expectFrame(page, 0)
+  if (!isMobile) {
+    // With the focus gone from every button, the keys still belong to the pictures.
+    await page.keyboard.press('ArrowRight')
+    await expectFrame(page, 1)
+  }
+  await page.mouse.click(10, 10)
+  await expect(box(page)).toHaveCount(0)
+  await expect(trigger(page)).toBeFocused()
+})
+
+test('a swipe moves one frame and stops at either end', async ({ page, isMobile, browserName, viewport }) => {
+  test.skip(!isMobile, 'touch')
+  await openGame(page)
+  await trigger(page).tap()
+  await expectFrame(page, 0)
+  // Only Chromium can be sent a finger. In WebKit this is the scroll that a finger would cause.
+  const devtools = browserName === 'chromium' ? await page.context().newCDPSession(page) : undefined
+  const swipe = async (by: number) => {
+    // The one before has come to rest.
+    await expect.poll(() => box(page).locator('ul').evaluate((strip) => strip.scrollLeft % strip.clientWidth)).toBe(0)
+    await (devtools
+      ? devtools.send('Input.synthesizeScrollGesture', {
+          x: viewport!.width / 2, y: viewport!.height / 2, xDistance: by * viewport!.width * 0.7, speed: 1600, gestureSourceType: 'touch',
+        })
+      : box(page).locator('ul').evaluate((strip, left) => strip.scrollBy({ left, behavior: 'smooth' }), -by * viewport!.width))
+  }
+  await swipe(1)
+  await expectFrame(page, 0)
+  await swipe(-1)
+  await expectFrame(page, 1)
+  await swipe(-1)
+  await expectFrame(page, 2)
+  await swipe(1)
+  await expectFrame(page, 1)
+  await box(page).getByRole('button', { name: 'Close' }).tap()
+  await expectReel(page, 1)
+})
+
+test('a swipe over the reel still moves it, with the button on top', async ({ page, browserName, isMobile }) => {
+  test.skip(!isMobile || browserName !== 'chromium', 'needs a finger')
+  await openGame(page)
+  const { x, y, width, height } = (await page.locator('.reel').boundingBox())!
+  const devtools = await page.context().newCDPSession(page)
+  await devtools.send('Input.synthesizeScrollGesture', {
+    x: x + width * 0.8, y: y + height / 2, xDistance: -width * 0.6, speed: 1600, gestureSourceType: 'touch',
+  })
+  await expectReel(page, 1)
+  await expect(box(page)).toHaveCount(0)
+  await trigger(page).tap()
+  await expectFrame(page, 1)
+})
+
+test('turning the screen keeps the frame, in the lightbox and under it', async ({ page, viewport, isMobile }, info) => {
+  test.skip(!isMobile, 'a screen that turns')
+  await openGame(page)
+  await trigger(page).tap()
+  await step(page, 'Previous').tap()
+  await expectFrame(page, 3)
+  await page.setViewportSize({ width: viewport!.height, height: viewport!.width })
+  await expectFrame(page, 3)
+  await expectNoSidewaysScroll(page)
+  await shot(page, info, 'turned')
+  await box(page).getByRole('button', { name: 'Close' }).tap()
+  await expectReel(page, 3)
+})
+
+test('the page keeps its place at every width, with nothing out of the side', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'sets its own sizes')
+  for (const [width, height] of [[320, 568], [390, 844], [640, 900], [834, 1194], [1024, 768], [1440, 900], [1728, 1117]] as const) {
+    await page.setViewportSize({ width, height })
+    await openGame(page)
+    await expectNoSidewaysScroll(page)
+    await trigger(page).press('Enter')
+    for (const [index] of CAPTIONS.entries()) {
+      await expectFrame(page, index)
+      const bar = await box(page).locator('.bar').evaluate((bar) => [bar.scrollWidth - bar.clientWidth, Math.round(bar.getBoundingClientRect().bottom) - innerHeight])
+      expect(bar).toEqual([0, 0])
+      await page.keyboard.press('ArrowRight')
+    }
+    await expectNoSidewaysScroll(page)
+  }
+})
+
+test.describe('from the keyboard', () => {
+  test.skip(({ isMobile }) => isMobile, 'needs a keyboard')
+
+  test('steps, goes round, jumps to the ends and gives the focus back', async ({ page }, info) => {
+    const chunks: string[] = []
+    page.on('request', (request) => CHUNK.test(request.url()) && chunks.push(request.url()))
+    await openGame(page)
+    expect(chunks).toEqual([])
+    await page.locator('.playbar .play').focus()
+    await page.keyboard.press('ArrowDown')
+    await expect(trigger(page)).toBeFocused()
+    await shot(page, info, 'reel-focus')
+
+    await page.keyboard.press('Enter')
+    await expect(step(page, 'Next')).toBeFocused()
+    await expectFrame(page, 0)
+    for (const [key, index] of [['ArrowLeft', 3], ['ArrowRight', 0], ['End', 3], ['Home', 0], ['PageDown', 1], ['PageUp', 0]] as const) {
+      await page.keyboard.press(key)
+      await expectFrame(page, index)
+    }
+    // Faster than the page can draw, every press still counts.
+    await page.evaluate(() => {
+      for (let i = 0; i < 6; i++) document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
+    await expectFrame(page, 2)
+    await expect(step(page, 'Next')).toBeFocused()
+    await shot(page, info, 'keyboard')
+
+    // Neither the shortcuts sheet nor the page's own keys answer while it is open.
+    const scrolled = await page.evaluate(() => scrollY)
+    for (const key of ['?', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key)
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await expectFrame(page, 2)
+    expect(await page.evaluate(() => scrollY)).toBe(scrolled)
+
+    await page.keyboard.press('Escape')
+    await expect(box(page)).toHaveCount(0)
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+    await expect(trigger(page)).toBeFocused()
+    await expectReel(page, 2)
+
+    // Back to the same frame, from the same file, and the keys around it work as before.
+    await page.keyboard.press('Enter')
+    await expectFrame(page, 2)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('ArrowRight')
+    await expect(thumb(page, 2)).toBeFocused()
+
+    // A step and Escape in the same instant still leaves the page on the frame stepped to.
+    await trigger(page).press('Enter')
+    await expectFrame(page, 2)
+    await page.evaluate(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+      document.querySelector('dialog')!.close()
+    })
+    await expectReel(page, 3)
+    await page.keyboard.press('?')
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+    expect(chunks).toHaveLength(1)
+  })
+
+  test('going back while it is open leaves nothing behind', async ({ page }) => {
+    await page.goto(STORE, { waitUntil: 'networkidle' })
+    await page.getByRole('link', { name: 'Details' }).click()
+    await trigger(page).press('Enter')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).overflowY)).toBe('visible')
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('.shelf a:focus')).toHaveCount(1)
+  })
+
+  for (const action of ['move on', 'leave']) {
+    test(`drops a delayed request to open when you ${action}`, async ({ page }) => {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => { release = resolve })
+      await page.route(CHUNK, async (route) => {
+        await gate
+        await route.continue()
+      })
+      await openGame(page)
+      const chunk = page.waitForRequest(CHUNK)
+      await trigger(page).press('Enter')
+      const request = await chunk
+      if (action === 'move on') await page.keyboard.press('ArrowRight')
+      else {
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
+      }
+      release()
+      await page.evaluate(async (url) => {
+        await import(url)
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+      }, request.url())
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+    })
+  }
+})
+
+test('says so when the rest of it does not come, and the reel still works', async ({ page }) => {
+  allowConsole(page, /status of 404/)
+  await page.route(CHUNK, (route) => route.fulfill({ status: 404, body: '' }))
+  await openGame(page)
+  await trigger(page).click()
+  await expect(page.getByRole('alert')).toHaveText('Could not open this full screen. Check your connection, then refresh.')
+  await expectNoSidewaysScroll(page)
+  await thumb(page, 2).click()
+  await expectReel(page, 2)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('nothing moves by itself for someone who asked for less motion', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openGame(page)
+  await trigger(page).click()
+  await step(page, 'Next').click()
+  await expectFrame(page, 1)
+  expect(await page.evaluate(() => document.getAnimations().filter(({ playState }) => playState === 'running').length)).toBe(0)
+})
