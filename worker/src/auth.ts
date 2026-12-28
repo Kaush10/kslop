@@ -181,12 +181,6 @@ export async function sessionId(request: Request, config: Config): Promise<strin
   return token && unsign(token, config.SESSION_SECRET)
 }
 
-export async function findUserId(request: Request, config: Config): Promise<string | null> {
-  const id = await sessionId(request, config)
-  if (!id) return null
-  return config.DB.prepare('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?').bind(id, Date.now()).first<string>('user_id')
-}
-
 export async function getSession(request: Request, url: URL, config: Config): Promise<Response> {
   const id = await sessionId(request, config)
   if (!id) return json({ authenticated: false } satisfies Session)
