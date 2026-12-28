@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, lazy, type ReactNode, type Ref, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
@@ -15,11 +15,19 @@ import { ago, noteName, readCachedNote, type Standing, type Standings } from './
 import { type Backup, importBackups, readBackup, restoreCloud, size, unchanged, uploadBody, uploadDevice } from './sync'
 import { Light, theme } from './ui'
 
-const Preview = lazy(() => import('./Preview').then((module) => ({ default: module.Preview })))
-
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
   const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
   const list = useRef<HTMLUListElement>(null)
+  const [preview, setPreview] = useState<ReactNode>()
+
+  useLayoutEffect(() => {
+    if (first) setOpen(first)
+  }, [first])
+
+  useEffect(() => {
+    // A missing demo must leave the real saves usable. Try it again on the next visit.
+    void import('./Preview').then(({ Preview }) => setPreview(<Preview />), () => {})
+  }, [])
 
   useEffect(() => {
     // Signing out and deleting the account take away the key that was pressed.
@@ -52,9 +60,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
           </li>
         ))}
       </ul>
-      <Suspense fallback={null}>
-        <Preview />
-      </Suspense>
+      {preview}
     </main>
   )
 }
@@ -73,8 +79,7 @@ const Note = ({ notice }: { notice: Notice | undefined }) =>
 
 function Header({ user, standings }: { user: User | null; standings: Standings }) {
   const importKey = useRef<HTMLButtonElement>(null)
-  const { notice, setNotice, start, dialog } = useActions(() => importKey.current!)
-  const selection = useRef(0)
+  const { notice, setNotice, start, dialog, selection } = useActions(() => importKey.current!)
   const [incoming, setIncoming] = useState<{ bundle: Bundle; Panel: typeof BundlePanel }>()
   const games = savedGames(standings)
 
@@ -90,7 +95,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
   }
 
   async function choose(file: File) {
-    const selected = ++selection.current
+    const selected = (selection.current = {})
     // Another file starts over, with every game chosen.
     setIncoming(undefined)
     setNotice(undefined)
@@ -138,7 +143,10 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
               {
                 ...question,
                 async run() {
-                  if (!(await run())) return setNotice(MOVED)
+                  const selected = selection.current
+                  const replaced = await run()
+                  if (selected !== selection.current) return
+                  if (!replaced) return setNotice(MOVED)
                   setIncoming(undefined)
                   setNotice({ text: done })
                 },
@@ -315,7 +323,8 @@ function useActions(rest: () => HTMLElement) {
   const [notice, setNotice] = useState<Notice>()
   const [question, setQuestion] = useState<Question & { id: number }>()
   const asked = useRef(0)
-  const working = useRef<Promise<void>>(undefined)
+  // A new file owns its own work, even if the previous import is still refreshing the account.
+  const selection = useRef<{ working?: Promise<void> }>({})
 
   useEffect(() => {
     // A delete that worked leaves no notice, but may have disabled its own key.
@@ -325,18 +334,21 @@ function useActions(rest: () => HTMLElement) {
   /** Asks first when something would be lost. */
   function start(next: Question, ask: boolean) {
     // A second click joins the first. On its own it would find the save just written and call it a change.
+    const selected = selection.current
     const run = () =>
-      (working.current ??= next.run().finally(() => {
-        working.current = undefined
+      (selected.working ??= next.run().finally(() => {
+        delete selected.working
       }))
     setNotice(undefined)
     if (ask) setQuestion({ ...next, run, id: ++asked.current })
-    else void run().catch(() => setNotice({ text: next.failure, failed: true }))
+    else void run().catch(() => {
+      if (selected === selection.current) setNotice({ text: next.failure, failed: true })
+    })
   }
 
   // A dialog says it has closed a moment after it has. By then the player may have asked again, and that question has to stay.
   const dialog = question && <Confirm key={question.id} question={question} onClose={() => setQuestion((current) => (current === question ? undefined : current))} />
-  return { notice, setNotice, start, dialog }
+  return { notice, setNotice, start, dialog, selection }
 }
 
 /** An import key, with the file picker it opens. */
@@ -451,14 +463,13 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
-  const selection = useRef(0)
   const [backup, setBackup] = useState<Backup & { name: string; bundled: boolean }>()
   const importKey = useRef<HTMLButtonElement>(null)
   const [lifetime] = useState(() => new AbortController())
   useEffect(() => () => lifetime.abort(), [lifetime])
   const tabs = useRef<HTMLDivElement>(null)
   // The copy that was changed is the place to carry on from.
-  const { notice, setNotice, start, dialog } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
+  const { notice, setNotice, start, dialog, selection } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
   const side = picked ?? preferred(standing)
   const save = side === 'cloud' ? cloud : device
   const elsewhere = user && device?.owner && device.owner !== user.id
@@ -487,7 +498,10 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ? 'Nothing here yet. The save goes up by itself once you play signed in.'
         : 'Sign in to see your cloud save.'
 
-  function finish(replaced: boolean, where: Side, done: string) {
+  async function finish(replacement: Promise<boolean>, where: Side, done: string) {
+    const selected = selection.current
+    const replaced = await replacement
+    if (selected !== selection.current) return
     if (!replaced) return setNotice(MOVED)
     setPicked(where)
     setBackup(undefined)
@@ -516,7 +530,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         keep: cloud ? 'Keep cloud save' : 'Keep separate',
         act: cloud ? 'Replace cloud save' : 'Upload save',
         failure: 'Could not upload the save. Check your connection and try again.',
-        run: async () => finish(await uploadDevice(game, user!, body, standing), 'cloud', 'Uploaded to the cloud.'),
+        run: () => finish(uploadDevice(game, user!, body, standing), 'cloud', 'Uploaded to the cloud.'),
       },
       !!cloud || !!elsewhere,
     )
@@ -528,7 +542,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ...replaceHere,
         detail: `The cloud save, saved ${ago(cloud!.updatedAt)}, ${lostHere}`,
         failure: 'Could not restore the save. Check your connection and try again.',
-        run: async () => finish(await restoreCloud(game, user!, standing, lifetime.signal), 'device', 'Restored to this device.'),
+        run: () => finish(restoreCloud(game, user!, standing, lifetime.signal), 'device', 'Restored to this device.'),
       },
       !!device,
     )
@@ -539,7 +553,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ...replaceHere,
         detail: `The save in the file (${summary(backup!)}) ${lostHere}`,
         failure: 'Could not import the save. This browser may be out of space.',
-        run: async () => finish(await importBackups([backup!], user, standings), 'device', 'Imported to this device.'),
+        run: () => finish(importBackups([backup!], user, standings), 'device', 'Imported to this device.'),
       },
       !!device,
     )
@@ -569,7 +583,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   }
 
   async function choose(file: File) {
-    const selected = ++selection.current
+    const selected = (selection.current = {})
     setBackup(undefined)
     const read = await readBackup(game, file)
     if (selected !== selection.current) return

@@ -2,10 +2,10 @@ import type { User } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
 import { useState } from 'react'
 import { type Game, GAMES, GAMES_BY_ID } from './catalog'
-import type { Side } from './export'
+import { MAX_FILE_BYTES, type Side } from './export'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
 import { ago, type Standings } from './standing'
-import { type Backup, bundled, check, type Fields, importBackups, MAX_FILE_BYTES, NOT_JSON, parse, tooLarge } from './sync'
+import { type Backup, bundled, check, type Fields, importBackups, NOT_JSON, parse, tooLarge } from './sync'
 
 /** What Export all saves puts in a file. A save that cannot be imported has the reason in its place. */
 export interface Bundle {

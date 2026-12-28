@@ -144,7 +144,7 @@ export async function getSave(
  * Replacing a save means naming the etag of the copy being replaced. A PUT without If-Match only ever creates, so no
  * client can overwrite a save it has not seen. Sending what is already stored succeeds, which makes a retry safe.
  */
-export async function putSave(request: Request, db: D1Database, userId: string, gameId: GameId): Promise<Response> {
+export async function putSave(request: Request, db: D1Database, sessionId: string, gameId: GameId): Promise<Response> {
   const { schemaVersion, payload } = await readJson(request, MAX_SAVE_BYTES)
   if (!Number.isSafeInteger(schemaVersion) || (schemaVersion as number) < 0) throw new HttpError(400, { error: 'bad_schema_version' })
   if (payload === undefined) throw new HttpError(400, { error: 'missing_payload' })
@@ -157,25 +157,28 @@ export async function putSave(request: Request, db: D1Database, userId: string, 
   }
   const etag = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', etagInput)))
   const seen = matchTag(request.headers.get('If-Match'))
+  // Logout can finish while the body streams in. Bind the write and its conflict reply to the same live session.
+  const now = Date.now()
   const [, stored] = await db.batch([
     db
       .prepare(
         `INSERT INTO game_saves (user_id, game_id, schema_version, payload_json, updated_at, etag)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         SELECT user_id, ?2, ?3, ?4, ?5, ?6 FROM sessions WHERE id = ?1 AND expires_at > ?5
          ON CONFLICT (user_id, game_id) DO UPDATE SET
            schema_version = excluded.schema_version, payload_json = excluded.payload_json,
            updated_at = excluded.updated_at, etag = excluded.etag
          WHERE game_saves.etag = ?7 AND game_saves.etag <> ?6`,
       )
-      .bind(userId, gameId, schemaVersion, payloadJson, Date.now(), etag, seen),
+      .bind(sessionId, gameId, schemaVersion, payloadJson, now, etag, seen),
     db
       .prepare(
         `SELECT ${INFO}, CASE WHEN etag = ?3 THEN NULL ELSE payload_json END AS payload_json
-         FROM game_saves WHERE user_id = ?1 AND game_id = ?2`,
+         FROM game_saves WHERE user_id = (SELECT user_id FROM sessions WHERE id = ?1 AND expires_at > ?4) AND game_id = ?2`,
       )
-      .bind(userId, gameId, etag),
+      .bind(sessionId, gameId, etag, now),
   ])
-  const row = stored!.results[0] as SaveRow
+  const row = stored!.results[0] as SaveRow | undefined
+  if (!row) throw new HttpError(401, { error: 'signed_out' })
   if (row.etag !== etag) return rawJson(`{"error":"conflict","server":${saveJson(row)}}`, 409)
   const { payload_json: _, ...info } = row
   return json(info satisfies SaveInfo)
@@ -200,17 +203,19 @@ function parseSummary(value: unknown): PlaySummary | null {
   return { label, progress }
 }
 
-export async function postStats(request: Request, db: D1Database, userId: string, gameId: GameId): Promise<Response> {
+export async function postStats(request: Request, db: D1Database, sessionId: string, gameId: GameId): Promise<Response> {
   const summary = parseSummary((await readJson(request, 1024)).summary)
   const row = await db
     .prepare(
-      `INSERT INTO play_stats (user_id, game_id, last_played_at, sessions, summary_json) VALUES (?, ?, ?, 1, ?)
+      `INSERT INTO play_stats (user_id, game_id, last_played_at, sessions, summary_json)
+       SELECT user_id, ?2, ?3, 1, ?4 FROM sessions WHERE id = ?1 AND expires_at > ?3
        ON CONFLICT (user_id, game_id) DO UPDATE SET
          last_played_at = excluded.last_played_at, sessions = play_stats.sessions + 1,
          summary_json = COALESCE(excluded.summary_json, play_stats.summary_json)
        RETURNING last_played_at AS lastPlayedAt, sessions, summary_json`,
     )
-    .bind(userId, gameId, Date.now(), summary && JSON.stringify(summary))
+    .bind(sessionId, gameId, Date.now(), summary && JSON.stringify(summary))
     .first<StatsRow>()
-  return json(toStats(row!))
+  if (!row) throw new HttpError(401, { error: 'signed_out' })
+  return json(toStats(row))
 }

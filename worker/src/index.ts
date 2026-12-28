@@ -1,4 +1,4 @@
-import { deleteAccount, findUserId, finishGoogle, getSession, logout, sessionId, startGoogle, startMock } from './auth'
+import { deleteAccount, finishGoogle, getSession, logout, sessionId, startGoogle, startMock } from './auth'
 import { type Config, type Env, readConfig } from './config'
 import { HttpError, json } from './http'
 import { deleteExpired, rateLimit } from './limits'
@@ -24,16 +24,16 @@ async function route(request: Request, config: Config): Promise<Response> {
   if (!kind && !deletingAccount) throw new HttpError(404, { error: 'not_found' })
   const expectedUser = request.headers.get('X-Kslop-User')
   const { DB } = config
+  const sid = await sessionId(request, config)
+  if (!sid) throw new HttpError(401, { error: 'signed_out' })
 
   // Read paths validate the session and fetch save data in a single D1 round-trip.
   if (kind === 'saves' && request.method === 'GET') {
-    const sid = await sessionId(request, config)
-    if (!sid) throw new HttpError(401, { error: 'signed_out' })
     if (rawId === undefined) return listSaves(DB, sid, expectedUser)
     return getSave(request, DB, sid, expectedUser, parseGameId(rawId))
   }
 
-  const userId = await findUserId(request, config)
+  const userId = await DB.prepare('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?').bind(sid, Date.now()).first<string>('user_id')
   if (!userId || ((deletingAccount || expectedUser !== null) && expectedUser !== userId)) {
     throw new HttpError(401, { error: 'signed_out' })
   }
@@ -41,9 +41,9 @@ async function route(request: Request, config: Config): Promise<Response> {
   if (rawId === undefined) throw new HttpError(404, { error: 'not_found' })
   const gameId = parseGameId(rawId)
   const writes: Record<string, () => Promise<Response>> = {
-    'PUT saves': () => putSave(request, DB, userId, gameId),
+    'PUT saves': () => putSave(request, DB, sid, gameId),
     'DELETE saves': () => deleteSave(request, DB, userId, gameId),
-    'POST stats': () => postStats(request, DB, userId, gameId),
+    'POST stats': () => postStats(request, DB, sid, gameId),
   }
   const write = writes[`${request.method} ${kind}`]
   if (!write) throw new HttpError(405, { error: 'method_not_allowed' })

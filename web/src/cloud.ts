@@ -2,7 +2,7 @@ import type { CloudSave, GameId, SaveInfo } from 'kslop/contract'
 import { API, call, getAccount, onAccountChange, refresh, setGuest } from './account'
 
 /** Each listed copy owns its in-flight or completed read until the session or version changes. */
-const saveReads = new Map<GameId, { etag?: string; read?: Promise<CloudSave> }>()
+const saveReads = new Map<GameId, { etag?: string; read?: Promise<CloudSave | null> }>()
 
 onAccountChange((prev, next) => {
   for (const id of saveReads.keys()) {
@@ -34,7 +34,9 @@ export async function deleteAccount(userId: string): Promise<void> {
 }
 
 /** Inspection shares a read. A restore always checks the session and save on the server. */
-export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
+export function fetchSave(id: GameId): Promise<CloudSave | null>
+export function fetchSave(id: GameId, etag: string): Promise<CloudSave>
+export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave | null> {
   const { user } = getAccount()
   if (!user) throw new Error('Save changed')
   let copy = saveReads.get(id)
@@ -42,13 +44,17 @@ export async function fetchSave(id: GameId, etag?: string): Promise<CloudSave> {
     copy = {}
     saveReads.set(id, copy)
   }
-  const read = async () => (await (await call(`/api/saves/${id}`, 'GET', user.id)).json()) as CloudSave
+  const read = async () => {
+    const response = await call(`/api/saves/${id}`, 'GET', user.id)
+    return response.status === 204 ? null : (await response.json()) as CloudSave
+  }
   if (etag) copy.etag = etag
   const request = etag ? (copy.read ??= read()) : read()
   try {
     const save = await request
-    if (saveReads.get(id) !== copy || (etag && save.etag !== etag)) throw new Error('Save changed')
-    if (copy.etag && save.etag !== copy.etag) saveReads.delete(id)
+    if (saveReads.get(id) !== copy) throw new Error('Save changed')
+    if (copy.etag && save?.etag !== copy.etag) saveReads.delete(id)
+    if (etag && save?.etag !== etag) throw new Error('Save changed')
     return save
   } catch (error) {
     if (copy.read === request) delete copy.read

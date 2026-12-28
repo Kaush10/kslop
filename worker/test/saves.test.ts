@@ -114,6 +114,22 @@ describe('cloud saves', () => {
     expect((await player.send('/api/saves/fuhdev')).status).toBe(204)
   })
 
+  it.each([
+    ['PUT', '/api/saves/fuhdev', '{"schemaVersion":1,"payload":{"level":2}}'],
+    ['POST', '/api/stats/fuhdev', '{"summary":{"label":"Level 2"}}'],
+  ])('rejects a streamed %s that finishes after logout', async (method, path, json) => {
+    const stream = new IdentityTransformStream()
+    const writer = stream.writable.getWriter()
+    const write = player.send(path, { method, body: stream.readable })
+    await writer.write(new TextEncoder().encode(json))
+    expect((await player.send('/auth/logout', { method: 'POST' })).status).toBe(200)
+    await writer.close()
+    expect((await write).status).toBe(401)
+    vi.restoreAllMocks()
+    await signIn(player)
+    expect(await (await player.send('/api/saves')).json()).toEqual({ games: [] })
+  })
+
   it('keeps players apart', async () => {
     const other = new Browser()
     vi.restoreAllMocks()

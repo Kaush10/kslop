@@ -5,6 +5,7 @@ import { currentUser, refresh } from './account'
 import type { Game } from './catalog'
 import { bytesOf, cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
 import { fetchSave, putSave } from './cloud'
+import { MAX_FILE_BYTES } from './export'
 import { type DeviceSave, noteName, parsedDeviceSave, readDeviceSave, type Standing, type Standings } from './standing'
 
 export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)
@@ -20,8 +21,6 @@ export interface Backup {
   progress: PlaySummary | null
 }
 
-/** Spaced-out JSON is several times the size of the save in it. Anything past this is not worth reading. */
-export const MAX_FILE_BYTES = 16 * MAX_SAVE_BYTES
 export const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
 export const NOT_JSON = 'This file could not be read as JSON. Choose one made with'
 
@@ -120,8 +119,8 @@ function valuesOf(game: Game, save: Fields, note: SyncNote, serialized?: string)
 }
 
 export function unchanged(game: Game, shown: DeviceSave | null) {
-  const current = readDeviceSave(game)
-  return current?.text === shown?.text && current?.owner === shown?.owner
+  // The cached snapshot lasts only while both the raw save and the SDK sync note are unchanged.
+  return readDeviceSave(game) === shown
 }
 
 /*
@@ -162,7 +161,7 @@ export async function restoreCloud(game: Game, user: User, { cloud, device }: St
   try {
     if (!currentUser(user)) return false
     const save = await fetchSave(game.id)
-    if (signal?.aborted || !currentUser(user) || save.etag !== cloud!.etag || !unchanged(game, device)) return false
+    if (signal?.aborted || !currentUser(user) || save?.etag !== cloud!.etag || !unchanged(game, device)) return false
     if (!isRecord(save.payload) || !ACCEPTS[game.id](save.payload)) throw new Error('Invalid cloud save')
     writeDevice(
       valuesOf(game, onto(game, save.payload, device), {

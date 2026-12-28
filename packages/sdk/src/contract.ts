@@ -2,9 +2,6 @@
 
 export * from './contract-core'
 
-/** The largest request body `PUT /api/saves/:gameId` takes. */
-export const MAX_SAVE_BYTES = 256 * 1024
-
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 // Only exponents or 309+ digit integers can overflow IEEE-754 doubles to ±Infinity in valid JSON.

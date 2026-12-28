@@ -32,7 +32,7 @@ export class Browser {
         ...(origin && { Origin: origin }),
         ...headers,
       },
-      ...(body !== undefined && { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+      ...(body !== undefined && { body: typeof body === 'string' || body instanceof ReadableStream ? body : JSON.stringify(body) }),
     })
     const response = await worker.fetch(request, { ...env, ...this.vars })
     this.lastSetCookie = response.headers.getSetCookie()
