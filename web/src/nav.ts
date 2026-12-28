@@ -150,8 +150,10 @@ function turnTo(key: string): boolean {
   if (!cards.length || document.querySelector('dialog[open]')) return false
   const by = { PageUp: cards.length - 1, PageDown: 1 }[key]
   const index = by ? (cards.findIndex((card) => card.ariaCurrent === 'true') + by) % cards.length : Number(key) - 1
-  if (document.activeElement?.closest('.hero .keys')) document.querySelectorAll<HTMLElement>('.ticks button')[index]!.click()
-  else focusOn(cards[index])
+  // Hover can change the spotlight while the destination card already has focus.
+  if (document.activeElement === cards[index] || document.activeElement?.closest('.hero .keys')) {
+    document.querySelectorAll<HTMLElement>('.ticks button')[index]!.click()
+  } else focusOn(cards[index])
   return true
 }
 

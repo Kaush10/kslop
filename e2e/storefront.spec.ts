@@ -88,6 +88,47 @@ test('a mouse passing over the shelf changes nothing, and one that rests on a ca
   await page.mouse.move(x + 100, y + 100)
   await page.clock.runFor(120)
   await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
+
+  // Hover changes the spotlight without moving keyboard focus.
+  await page.keyboard.press('1')
+  await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  await page.mouse.move(x + 90, y + 90)
+  await page.clock.runFor(120)
+  await expect(spotlight(page, 'Wirt Dash')).toBeVisible()
+  await page.keyboard.press('1')
+  await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
+})
+
+test('a shelf hover yields to quick-switch and keeps PLAY focused across the lock', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a mouse')
+  await page.clock.install()
+  await page.goto(STORE)
+  await expect(page.locator('.me')).toHaveText('Sign in')
+  const hero = page.getByRole('region', { name: 'Spotlight' })
+  await hero.getByRole('link', { name: 'Play NIGHTLINE' }).focus()
+  const hover = async (name: string) => {
+    const { x, y } = (await card(page, name).boundingBox())!
+    await page.mouse.move(x + 80, y + 60)
+  }
+  await page.clock.pauseAt(Date.now() + 60_000)
+  await hover('Wirt Dash')
+  await page.keyboard.press('3')
+  await page.clock.runFor(120)
+  await expect(hero.getByRole('link', { name: 'Play Fuh' })).toBeFocused()
+  await hover('Cyberworlds')
+  await page.clock.runFor(120)
+  await expect(hero.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+})
+
+test('the Library still accepts keys when the browser blocks controllers', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await page.addInitScript(() => {
+    navigator.getGamepads = () => { throw new DOMException('Gamepad access denied', 'SecurityError') }
+  })
+  await page.goto(STORE)
+  await expect(page.locator('.me')).toHaveText('Sign in')
+  await page.keyboard.press('2')
+  await expect(card(page, 'Cyberworlds')).toBeFocused()
 })
 
 test('PLAY remembers the game for next time', async ({ page }) => {

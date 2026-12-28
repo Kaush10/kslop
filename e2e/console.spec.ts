@@ -574,6 +574,21 @@ test.describe('a controller', () => {
     await expect.poll(() => framesIn(page, 300)).toBe(0)
   })
 
+  test('ignores a wake press when the controller reconnects between frames', async ({ page }) => {
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await page.keyboard.press('1')
+    await page.evaluate(() => {
+      const { plug, pad } = (window as unknown as Pads).pads
+      plug(false)
+      pad.buttons[5]!.pressed = true
+      plug(true)
+    })
+    await twoFrames(page)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  })
+
   test('goes from the shelf to a save and back out, with the ring showing', async ({ page }) => {
     await signIn(page, newName())
     await putSave(page, 'cyberworlds', { zenith: { awakened: true } })

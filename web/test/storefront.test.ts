@@ -192,6 +192,10 @@ describe('which copy of a save is newer', () => {
     expect(await words(here, there, note)).toBe('Copies differ')
   })
 
+  it('distinguishes the same text saved under a different schema', async () => {
+    expect(await words(here, here, { userId: 'me', schemaVersion: 2, etag: await tag(here) })).toBe('Local newer')
+  })
+
   it('knows its own upload when the answer to it was lost', async () => {
     expect(await words(here, there, { userId: 'me', etag: await tag(older), sent: await tag(there) })).toBe('Local newer')
   })

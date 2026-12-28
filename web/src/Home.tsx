@@ -26,11 +26,13 @@ export function Home({ game, onSelect, standings }: Props) {
   const hero = useRef<HTMLElement>(null)
   const touch = useRef({ x: 0, y: 0 })
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(resting.current), [])
+  const cancelHover = () => clearTimeout(resting.current)
+  useEffect(() => cancelHover, [])
 
   const preload = (other: Game) => setMounted((seen) => (seen.includes(other.id) ? seen : [...seen, other.id]))
   /** A locked game has a different key in place of PLAY, so the focus is handed from one to the other. */
   const turn = (other: Game) => {
+    cancelHover()
     const from = document.activeElement
     flushSync(() => onSelect(other))
     if (!from?.isConnected) focusOn(hero.current!.querySelector<HTMLElement>('[data-entry]'))
@@ -38,7 +40,7 @@ export function Home({ game, onSelect, standings }: Props) {
   const step = (by: number) => turn(GAMES[(GAMES.indexOf(game) + by + GAMES.length) % GAMES.length]!)
 
   return (
-    <main className="home" style={theme(game)}>
+    <main className="home" style={theme(game)} onFocusCapture={cancelHover}>
       <div className="stage">
         {GAMES.filter((other) => mounted.includes(other.id)).map((other) => (
           <Hero key={other.id} game={other} className={other === game ? 'on' : ''} />
@@ -112,10 +114,10 @@ export function Home({ game, onSelect, standings }: Props) {
                   if (pointerType === 'mouse' && other !== game) preload(other)
                 }}
                 onPointerMove={({ pointerType }) => {
-                  clearTimeout(resting.current)
-                  if (pointerType === 'mouse' && other !== game) resting.current = setTimeout(onSelect, REST, other)
+                  cancelHover()
+                  if (pointerType === 'mouse' && other !== game) resting.current = setTimeout(turn, REST, other)
                 }}
-                onPointerLeave={() => clearTimeout(resting.current)}
+                onPointerLeave={cancelHover}
               >
                 <span className="shot">
                   <img src={art(other.id, 'card')} width={720} height={405} alt="" draggable={false} decoding="async" fetchPriority="low" />

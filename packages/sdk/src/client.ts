@@ -140,6 +140,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
   /** The text last known to match the cloud, to skip uploads that would change nothing. */
   let settled: { text: string; etag: string; version: number } | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
+  let cancelRead: (() => void) | undefined
   let lastTry = -PUSH_GAP
   /** Whether the game has saved since the last session was recorded. */
   let played = false
@@ -209,10 +210,12 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     const controller = new AbortController()
     let deadline: ReturnType<typeof setTimeout>
     const timeout = new Promise<never>((_, reject) => {
-      deadline = setTimeout(() => {
+      const abort = () => {
         controller.abort()
         reject(controller.signal.reason)
-      }, REQUEST_TIMEOUT)
+      }
+      if (!init.method) cancelRead = abort
+      deadline = setTimeout(abort, REQUEST_TIMEOUT)
     })
     try {
       const headers = new Headers(init.headers)
@@ -225,8 +228,16 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
       }
       if (!response.ok && !(init.method === 'PUT' && response.status === 409)) throw new Error(`The API answered ${response.status}`)
       if (response.status === 204 || init.method === 'POST') return null as T
-      return (await Promise.race([response.json(), timeout])) as T
+      const body = await Promise.race([response.json(), timeout])
+      if (path !== '/auth/session') {
+        const conflict = response.status === 409
+        const save = conflict ? body.server : body
+        if (conflict && body.error !== 'conflict') throw new Error()
+        if (!save?.etag || ((conflict || !init.method) && !('payload' in save))) throw new Error()
+      }
+      return body as T
     } finally {
+      if (!init.method) cancelRead = undefined
       clearTimeout(deadline!)
     }
   }
@@ -285,9 +296,10 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     if (!remote) return upload(text, null)
 
     const before = base()
+    const started = lastCatchUp
     const local = await etagOf(note().schemaVersion, text)
     // The game or another tab may have saved while the digest was running.
-    if (destroyed) return
+    if (destroyed || started !== lastCatchUp) return
     if (before !== base()) return refresh()
     if (otherAccount() || localText() !== text) return reconcile(remote)
     if (local === remote.etag) return agree(remote.etag, text)
@@ -454,7 +466,12 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     },
     async loadSave() {
       loading = true
-      await Promise.race([catchUp(), new Promise((resolve) => setTimeout(resolve, LOAD_WAIT))])
+      let deadline: ReturnType<typeof setTimeout>
+      const timeout = new Promise((resolve) => {
+        deadline = setTimeout(resolve, LOAD_WAIT)
+      })
+      await Promise.race([catchUp(), timeout])
+      clearTimeout(deadline!)
       loading = false
       const payload = read()
       return payload === null ? null : { payload, schemaVersion: note().schemaVersion }
@@ -517,6 +534,7 @@ export function createKslopClient<Save = unknown>(options: KslopOptions<Save>): 
     },
     destroy() {
       destroyed = true
+      cancelRead?.()
       clearTimeout(timer)
       dialog?.close()
       listeners.clear()

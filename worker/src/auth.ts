@@ -20,11 +20,16 @@ const home = (config: Config) => `${config.allowedOrigins[0]}/kslop/`
 function returnTo(url: URL, config: Config): string {
   const raw = url.searchParams.get('return_to')
   if (raw === null) return home(config)
-  const target = URL.canParse(raw) ? new URL(raw) : null
-  if (!target || !['https:', 'http:'].includes(target.protocol) || target.username || target.password || !config.allowedOrigins.includes(target.origin)) {
-    throw new HttpError(400, { error: 'bad_return_to' })
-  }
+  const target = allowedReturn(raw, config)
+  if (!target) throw new HttpError(400, { error: 'bad_return_to' })
   return target.href
+}
+
+function allowedReturn(raw: string, config: Config): URL | undefined {
+  const target = URL.canParse(raw) ? new URL(raw) : null
+  if (target && ['https:', 'http:'].includes(target.protocol) && !target.username && !target.password && config.allowedOrigins.includes(target.origin)) {
+    return target
+  }
 }
 
 function failed(to: string, reason: 'cancelled' | 'failed', config: Config): Response {
@@ -73,7 +78,9 @@ export async function finishGoogle(request: Request, url: URL, config: Config): 
   const pending = await config.DB.prepare('DELETE FROM oauth_states WHERE state = ? RETURNING code_verifier, redirect_to, expires_at')
     .bind(state)
     .first<{ code_verifier: string; redirect_to: string; expires_at: number }>()
-  if (!pending || pending.expires_at <= Date.now()) return failed(home(config), 'failed', config)
+  if (!pending || pending.expires_at <= Date.now() || !allowedReturn(pending.redirect_to, config)) {
+    return failed(home(config), 'failed', config)
+  }
 
   const code = url.searchParams.get('code')
   if (!code) return failed(pending.redirect_to, 'cancelled', config)
@@ -217,12 +224,14 @@ export async function logout(request: Request, config: Config): Promise<Response
   return json({ authenticated: false } satisfies Session, 200, { 'Set-Cookie': cookie(config, 'kslop_session', '', 0) })
 }
 
-export async function deleteAccount(config: Config, userId: string): Promise<Response> {
+export async function deleteAccount(config: Config, userId: string, sessionId: string): Promise<Response> {
   const { DB } = config
   // Foreign keys cascade to every session, save and play record in the same transaction.
-  await DB.batch([
-    DB.prepare('DELETE FROM users WHERE id = ?').bind(userId),
-    DB.prepare('DELETE FROM rate_limits WHERE bucket = ?').bind(`writes:${userId}`),
+  const [deleted] = await DB.batch([
+    DB.prepare('DELETE FROM users WHERE id = ? AND id = (SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?)')
+      .bind(userId, sessionId, Date.now()),
+    DB.prepare('DELETE FROM rate_limits WHERE bucket = ? AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?)').bind(`writes:${userId}`, userId),
   ])
+  if (!deleted!.meta.changes) throw new HttpError(401, { error: 'signed_out' })
   return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(config, 'kslop_session', '', 0) } })
 }

@@ -27,24 +27,16 @@ export async function checkSave(record: GameRecord, userId: string): Promise<Gam
   if (!text) return record
   const textBytes = cachedBytes(game.id, text)
   const compare = async (): Promise<Copies> => {
-    let sameVersionTag: string | undefined
-    if (textBytes === save.bytes) {
-      sameVersionTag = await cachedEtag(game.id, save.schemaVersion, text, textBytes)
-      if (sameVersionTag === save.etag) return 'synced'
-    }
     const note = readCachedNote(noteName(game))
+    const version = note?.schemaVersion ?? save.schemaVersion
+    const tag = () => cachedEtag(game.id, version, text, textBytes)
+    if (version === save.schemaVersion && textBytes === save.bytes && (await tag()) === save.etag) return 'synced'
     if (note?.userId !== userId) return 'apart'
     if (note.etag === save.etag) return 'device'
-    if (note.etag) {
-      const noteTag =
-        note.schemaVersion === save.schemaVersion && sameVersionTag
-          ? sameVersionTag
-          : await cachedEtag(game.id, note.schemaVersion, text, textBytes)
-      if (noteTag === note.etag) return 'cloud'
-    }
+    if (note.etag && (await tag()) === note.etag) return 'cloud'
     // This device's last upload arrived, but the answer never did.
     return note.sent === save.etag ? 'device' : 'apart'
   }
   const copies = await compare().catch(() => undefined)
-  return { ...record, checked: copies && { text: device.text, cloudText: text, copies } }
+  return { ...record, checked: copies && { device, cloudText: text, copies } }
 }

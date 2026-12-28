@@ -39,8 +39,10 @@ function press(key: string) {
 const held = new Map<string, number>()
 let frame = 0
 
+const controllers = () => navigator.getGamepads().filter((pad): pad is Gamepad => !!pad?.connected && pad.mapping === 'standard')
+
 function poll(now: number) {
-  const pads = navigator.getGamepads().filter((pad) => pad?.connected && pad.mapping === 'standard') as Gamepad[]
+  const pads = controllers()
   if (!pads.length) {
     frame = 0
     return
@@ -57,9 +59,8 @@ function poll(now: number) {
 }
 
 export function start() {
-  if (frame) return
-  // The press that wakes a controller is not a choice.
-  held.clear()
-  for (const pad of navigator.getGamepads()) if (pad) for (const key of pressed(pad)) held.set(key, Infinity)
-  frame = requestAnimationFrame(poll)
+  // A controller can reconnect before the next poll sees it leave. Ignore its wake press either way.
+  if (!frame) held.clear()
+  for (const pad of controllers()) for (const key of pressed(pad)) held.set(key, Infinity)
+  if (!frame) frame = requestAnimationFrame(poll)
 }

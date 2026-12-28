@@ -23,6 +23,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const client of clients) client.destroy()
   Reflect.deleteProperty(document, 'visibilityState')
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -163,6 +164,41 @@ describe('offline', () => {
     expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true)
     await Promise.all([first, retry])
     expect(client.state).toEqual({ user: player, status: 'synced' })
+  })
+
+  it('releases a stalled read and its deadlines when the game closes', async () => {
+    const fetch = vi.fn<typeof window.fetch>(() => new Promise(() => {}))
+    const client = open({ fetch })
+    const loaded = client.loadSave()
+    await vi.advanceTimersByTimeAsync(0)
+    client.destroy()
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true)
+    await loaded
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not hand a listing without its payload to a running game', async () => {
+    const onCloudSave = vi.fn()
+    const client = await synced({ onCloudSave })
+    const { payload, ...listing } = await api.store('fuhdev', { level: 9 })
+    const send = api.fetch
+    vi.spyOn(api, 'fetch').mockImplementationOnce(send).mockResolvedValueOnce(Response.json(listing))
+    await client.sync()
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(client.state.status).toBe('offline')
+    await client.sync()
+    expect(onDevice()).toEqual(payload)
+  })
+
+  it('does not retry a conflict missing the server copy as a create', async () => {
+    const client = await synced()
+    const send = vi.spyOn(api, 'fetch').mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }))
+    client.save({ level: 6 })
+    await client.sync()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(client.state.status).toBe('offline')
+    await client.sync()
+    expect(inCloud()).toEqual({ level: 6 })
   })
 
   it('tries again at most every five seconds however often the game saves', async () => {
@@ -857,6 +893,24 @@ describe('sync across storage and session changes', () => {
     })
     await first.sync()
     expect(onDevice()).toEqual({ level: 7 })
+  })
+
+  it('leaves a cloud save alone when sign-out arrives during the local comparison', async () => {
+    const onCloudSave = vi.fn()
+    const client = await synced({ onCloudSave })
+    await api.store('fuhdev', { level: 9 })
+    const hash = crypto.subtle.digest.bind(crypto.subtle)
+    vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(async (algorithm, data) => {
+      const result = await hash(algorithm, data)
+      api.signedIn = false
+      dispatchEvent(new Event('focus'))
+      return result
+    })
+    await client.sync()
+    await settle()
+    expect(client.state.status).toBe('guest')
+    expect(onCloudSave).not.toHaveBeenCalled()
+    expect(onDevice()).toEqual({ level: 5 })
   })
 
   it('drops an in-flight download when a session check is queued after sign-out', async () => {

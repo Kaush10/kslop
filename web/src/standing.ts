@@ -15,9 +15,9 @@ export interface DeviceSave {
 /** Which copy has moved on since the two last agreed. When both have, or they never did, they are `apart`. */
 export type Copies = 'synced' | 'device' | 'cloud' | 'apart'
 
-/** How the save on this device compared with the cloud's, for as long as its text stays the same. */
+/** The comparison belongs to the same local save and sync note that were checked. */
 export interface Checked {
-  text: string
+  device: DeviceSave
   cloudText: string
   copies: Copies
 }
@@ -132,7 +132,7 @@ export function standing(game: Game, account: Account): Standing {
   const local = readCachedPlay(game.id)
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, localTime(local?.lastPlayedAt ?? 0), readLaunch(game.id)) || null
   const progress = cloud && (!device || isBehind(game, account, cloud)) ? cloudProgress(cloud, record!.stats ?? local) : (device?.progress ?? null)
-  const checked = device?.text === record?.checked?.text ? record?.checked : undefined
+  const checked = device === record?.checked?.device ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
   const copies = checked?.copies
   const [light, sync] = freshness(account, device, cloud, copies)
