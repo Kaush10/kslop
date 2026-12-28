@@ -12,26 +12,31 @@ import { restorePointerFocus } from './dialog'
 import { focusOn, pageShortcut, shortcut, usingKeyboard } from './focus'
 import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
 import google from './logos/google.svg'
-import { leaving } from './router'
+import { leaving, paths, type Route } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
 import { importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
 import { Avatar, Light, theme, When } from './ui'
 
-export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
-  const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
-  const [named, setNamed] = useState(first)
+export function Saves({ route, account, standings }: { route: Extract<Route, { view: 'saves' }>; account: Account; standings: Standings }) {
+  const [open, setOpen] = useState(() => route.game ?? savedGames(standings)[0] ?? GAMES[0]!)
+  const [arrived, setArrived] = useState(route)
   // Going back can name another game while this page is up.
-  if (first !== named) {
-    setNamed(first)
-    if (first) setOpen(first)
+  if (route !== arrived) {
+    setArrived(route)
+    if (route.game) setOpen(route.game)
+  }
+  function choose(game: Game) {
+    // Ahead of the render, for the sign-in links to come back to this save. During Back, the address is already the last page's.
+    if (!leaving) history.replaceState(history.state, '', paths.saveOf(game))
+    flushSync(() => setOpen(game))
   }
   const list = useRef<HTMLUListElement>(null)
   const [preview, setPreview] = useState<ReactNode>()
 
   useLayoutEffect(() => {
     // The link was to this save, which can be well below the top of the page.
-    if (first && !leaving) list.current!.querySelector('.inspector')!.scrollIntoView({ block: 'nearest' })
-  }, [first])
+    if (route.game && !leaving) list.current!.querySelector('.inspector')!.scrollIntoView({ block: 'nearest' })
+  }, [route])
 
   useEffect(() => {
     // A missing demo must leave the real saves usable. Try it again on the next visit.
@@ -71,12 +76,12 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               aria-expanded={game === open}
               data-entry={game === open || undefined}
               data-first={game === open || undefined}
-              onClick={() => setOpen(game)}
+              onClick={() => choose(game)}
               // The copies are beside the slot on a wide screen and below it on a narrow one.
               onKeyDown={(event) => {
                 if (event.key !== 'ArrowRight' || !shortcut(event.nativeEvent)) return
                 event.preventDefault()
-                flushSync(() => setOpen(game))
+                choose(game)
                 focusOn(list.current!.querySelector<HTMLElement>('.inspector [data-entry]'))
               }}
             >
@@ -417,6 +422,46 @@ const longer = (ms: number) => {
   return whole ? `${whole} ${name}${whole === 1 ? '' : 's'} newer` : 'seconds newer'
 }
 
+/** One function for every render, so that a line is brought into view once, as it comes. */
+const reveal = (line: HTMLElement | null) => line?.scrollIntoView({ block: 'nearest' })
+
+/** Copies the save in the box, once it is there. How that went is about this save alone, however slow the browser is to say. */
+function CopyKey({ side, disabled, text }: { side: Side; disabled: boolean; text: ReactNode }) {
+  const [copied, setCopied] = useState<boolean>()
+  const latest = useRef<object>(undefined)
+  useLayoutEffect(() => {
+    latest.current = undefined
+    setCopied(undefined)
+  }, [text])
+
+  async function copy() {
+    if (typeof text !== 'string') return
+    const request = (latest.current = {})
+    setCopied(undefined)
+    let ok = true
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      ok = false
+    }
+    if (request === latest.current) setCopied(ok)
+  }
+
+  return (
+    <>
+      {/* The focus can wait here for a save on its way, which a disabled key would drop. */}
+      <ActionKey name="copy" data-resume={`copy-${side}`} disabled={disabled} aria-disabled={typeof text !== 'string'} onClick={copy}>
+        Copy JSON
+      </ActionKey>
+      {copied !== undefined && (
+        <p className={copied ? 'done' : 'notice'} role="status" ref={reveal}>
+          {copied ? 'Copied.' : 'Could not copy.'}
+        </p>
+      )}
+    </>
+  )
+}
+
 /** How far apart two copies are, and on request every value in which they differ. Only what syncs is compared. */
 function Comparison({ game, standing, text, later, children }: {
   game: Game
@@ -520,7 +565,8 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
 
   const text = useRead(
     save && (() => readSave(game, standing, side)),
-    'This save could not be read. Check your connection, then open it again.',
+    // An element, unlike the save itself, so that it cannot be copied as one.
+    <>This save could not be read. Check your connection, then open it again.</>,
     [side, cloud?.etag, device?.text],
   )
 
@@ -697,6 +743,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       <Note notice={notice} />
       <div className="keys">
         {exportKey}
+        <CopyKey side={side} disabled={!save} text={text} />
         {fileKey(`${game.name} save file`, 'Import JSON')}
         <ActionKey name="delete" data-resume={`delete-${side}`} disabled={!save} onClick={remove}>
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}

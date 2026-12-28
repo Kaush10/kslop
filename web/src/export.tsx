@@ -5,6 +5,7 @@ import { fetchSave } from './cloud'
 import { MAX_FILE_BYTES, type Standing, type Standings } from './standing'
 
 const ACTION_ICONS = {
+  copy: 'M7.5 7.5h9v9h-9zM12.5 7.5v-4h-9v9h4',
   enlarge: 'M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5',
   export: 'M10 3v9M6.5 8.5 10 12l3.5-3.5M4 16.5h12',
   import: 'M10 12V3M6.5 6.5 10 3l3.5 3.5M4 16.5h12',

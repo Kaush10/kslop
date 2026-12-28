@@ -57,9 +57,9 @@ export function listenForKeys(onBack: () => void, onHelp: () => void, signal: Ab
   const onKey = (event: KeyboardEvent) => {
     if (!pageShortcut(event)) return
     const { key, target } = event
-    // Page Up and Page Down turn to the game before or after on a game's own page, and still scroll everywhere else. A
-    // controller's shoulder buttons, which arrive as the same keys, turn the Library too.
-    const turn = key.startsWith('Page') && (!event.isTrusted || document.querySelector(':root:not(:has(dialog[open])) .game'))
+    // Page Up and Page Down turn to the game before or after on a game's own page and on Saves, and still scroll everywhere
+    // else. A controller's shoulder buttons, which arrive as the same keys, turn the Library too.
+    const turn = key.startsWith('Page') && (!event.isTrusted || document.querySelector(':root:not(:has(dialog[open])) :is(.game, .slots)'))
     // Held down, these act once. A repeat would go on to close or leave the next thing.
     if (event.repeat && (turn || /^(escape|[?p])$/i.test(key) || (key === 'Enter' && target.matches('.game .play')))) return event.preventDefault()
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()

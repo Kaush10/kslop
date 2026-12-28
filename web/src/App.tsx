@@ -125,7 +125,7 @@ export function App() {
       {route.view === 'home' && <Home game={spotlight} onSelect={setChosen} standings={standings} />}
       {route.view === 'game' &&
         (GameView ? <GameView key={route.game.id} game={route.game} standings={standings} /> : <Missing title={route.game.name} />)}
-      {route.view === 'saves' && (Saves ? <Saves first={route.game} account={account} standings={standings} /> : <Missing title="Saves" />)}
+      {route.view === 'saves' && (Saves ? <Saves route={route} account={account} standings={standings} /> : <Missing title="Saves" />)}
       {route.view === 'support' && (Support ? <Support /> : <Missing title="Support" />)}
       <footer className="legend">
         <button

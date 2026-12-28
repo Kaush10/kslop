@@ -4,8 +4,8 @@ import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { discardKeys, focusOn, shortcut } from './focus'
 import { paths } from './router'
-import { ago, inBrief, type Standing, type Standings } from './standing'
-import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
+import { inBrief, type Standing, type Standings } from './standing'
+import { Hero, Light, Link, Logo, Play, Progress, theme, When } from './ui'
 
 /** How far a finger has to travel sideways to change the game. */
 const SWIPE = 48
@@ -89,7 +89,11 @@ export function Home({ game, onSelect, standings }: Props) {
                 {progress.progress !== undefined && <Progress value={progress.progress} />}
               </span>
             )}
-            {!game.locked && lastPlayedAt && <span>Played {ago(lastPlayedAt)}</span>}
+            {!game.locked && lastPlayedAt && (
+              <span>
+                Played <When time={lastPlayedAt} />
+              </span>
+            )}
           </div>
         </div>
         <div className="keys">
@@ -114,7 +118,7 @@ export function Home({ game, onSelect, standings }: Props) {
           const played = lastPlayedAt && (
             <span className="played">
               <span>Played </span>
-              {ago(lastPlayedAt)}
+              <When time={lastPlayedAt} />
             </span>
           )
           return (

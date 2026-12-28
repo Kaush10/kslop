@@ -83,18 +83,6 @@
   margin-top: 9px;
 }
 
-.playbar .keys {
-  position: relative;
-}
-
-/* In the space below the keys, so that nothing moves when it comes. */
-.playbar [role='status'] {
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  font-size: 14px;
-}
-
 @media (max-width: 1439px) {
   .playbar {
     flex-wrap: wrap;

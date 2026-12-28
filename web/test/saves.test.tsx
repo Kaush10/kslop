@@ -13,7 +13,7 @@ const guest = { status: 'guest', user: null, games: {} } as const
 const scrolled = vi.fn<(to: string | null | undefined) => void>()
 let root: Root
 const render = (first = GAMES[0]) => act(async () => {
-  root.render(<Saves first={first} account={guest} standings={allStandings(guest)} />)
+  root.render(<Saves route={{ view: 'saves', game: first }} account={guest} standings={allStandings(guest)} />)
 })
 
 beforeEach(() => {
