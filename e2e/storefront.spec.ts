@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
+import { API, expect, expectNoSidewaysScroll, getSave, hold, keep, newName, postStats, putSave, signIn, SITE, STORE, test } from './player'
 
 const spotlight = (page: Page, name: string) => page.getByRole('heading', { level: 1, name })
 const card = (page: Page, name: string) => page.getByRole('list', { name: 'Library' }).getByRole('link', { name: new RegExp(`${name}(?! *$)`) }).first()
@@ -164,22 +164,25 @@ test('progress on another device moves the spotlight when the account arrives, u
   await signIn(page, newName())
   await putSave(page, 'wirt-dash', { best: { 1: 41 } })
   await postStats(page, 'wirt-dash', { label: '1 of 10 tracks', progress: 0.1 })
-  let answer = () => {}
-  await page.route(`${API}/auth/session?*`, async (route) => {
-    await new Promise<void>((resolve) => (answer = resolve))
-    await route.continue()
-  })
+  const session = `${API}/auth/session?*`
   for (const held of [false, true]) {
-    const asked = page.waitForRequest(`${API}/auth/session?*`)
+    const release = await hold(page, session)
+    const asked = page.waitForRequest(session)
     await page.goto(STORE)
     await asked
     await expect(spotlight(page, 'NIGHTLINE 90')).toBeVisible()
-    if (held) await page.getByRole('region', { name: 'Spotlight' }).getByRole('link', { name: 'Play NIGHTLINE' }).focus()
-    answer()
+    if (held) {
+      await page.getByRole('region', { name: 'Spotlight' }).getByRole('link', { name: 'Play NIGHTLINE' }).focus()
+      // Reconnecting can start another session read before the first one answers.
+      const recheck = page.waitForRequest(session)
+      await page.evaluate(() => dispatchEvent(new Event('online')))
+      await recheck
+    }
+    release()
     await expect(card(page, 'Wirt Dash')).toContainText('1 of 10 tracks')
     await expect(spotlight(page, held ? 'NIGHTLINE 90' : 'Wirt Dash')).toBeVisible()
+    await page.unrouteAll({ behavior: 'wait' })
   }
-  await page.unrouteAll({ behavior: 'wait' })
 })
 
 test('Cyberworlds is locked, says why, and links nowhere', async ({ page }) => {

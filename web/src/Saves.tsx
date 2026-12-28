@@ -1,20 +1,19 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
-import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
 import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
 import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
-import { focusOn, usingKeyboard } from './focus'
-import { against, FOREVER, ImportKeys, Incoming, type Question, summary, versionOf } from './import-ui'
+import { focusOn, shortcut, usingKeyboard } from './focus'
+import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
 import google from './logos/google.svg'
 import { leaving } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
-import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
+import { importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
 import { Light, theme, When } from './ui'
 
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
@@ -74,7 +73,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
               onClick={() => setOpen(game)}
               // The copies are beside the slot on a wide screen and below it on a narrow one.
               onKeyDown={(event) => {
-                if (event.key !== 'ArrowRight' || event.altKey || event.ctrlKey || event.metaKey) return
+                if (event.key !== 'ArrowRight' || !shortcut(event.nativeEvent)) return
                 event.preventDefault()
                 flushSync(() => setOpen(game))
                 focusOn(list.current!.querySelector<HTMLElement>('.inspector [data-entry]'))
@@ -106,9 +105,11 @@ const Note = ({ notice }: { notice: Notice | undefined }) =>
   )
 
 function Header({ user, standings }: { user: User | null; standings: Standings }) {
-  const importKey = useRef<HTMLButtonElement>(null)
-  const { notice, setNotice, start, dialog, selection } = useActions(() => importKey.current!)
-  const [incoming, setIncoming] = useState<{ bundle: Bundle; Panel: typeof BundlePanel }>()
+  const { notice, setNotice, start, dialog, incoming, cancel, fileKey, finish } = useActions(async (file) => {
+    const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
+    const bundle = await readBundle(file)
+    return typeof bundle === 'string' ? bundle : { bundle, Panel }
+  })
   const games = savedGames(standings)
 
   async function download() {
@@ -122,29 +123,6 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
     }
   }
 
-  async function choose(file: File) {
-    const selected = (selection.current = {})
-    // Another file starts over, with every game chosen.
-    setIncoming(undefined)
-    setNotice(undefined)
-    try {
-      const { readBundle, BundlePanel: Panel } = await import('./BundlePanel')
-      const bundle = await readBundle(file)
-      if (selected !== selection.current) return
-      if (typeof bundle === 'string') setNotice({ text: bundle, failed: true })
-      else setIncoming({ bundle, Panel })
-    } catch {
-      if (selected !== selection.current) return
-      setNotice({ text: 'Could not open the file. Check your connection, refresh the page and try again.', failed: true })
-    }
-  }
-
-  function cancel() {
-    setIncoming(undefined)
-    setNotice(undefined)
-    focusBack(importKey)
-  }
-
   return (
     <>
       <header data-group>
@@ -154,9 +132,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
             <ActionIcon name="export" />
             Export all saves
           </button>
-          <FileKey keyRef={importKey} label="File with every save" onChoose={choose}>
-            Import bundle
-          </FileKey>
+          {fileKey('File with every save', 'Import bundle')}
         </div>
         <Note notice={notice} />
       </header>
@@ -166,22 +142,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
           user={user}
           standings={standings}
           onCancel={cancel}
-          onImport={(question, ask, run, done) =>
-            start(
-              {
-                ...question,
-                async run() {
-                  const selected = selection.current
-                  const replaced = await run()
-                  if (selected !== selection.current) return
-                  if (!replaced) return setNotice(MOVED)
-                  setIncoming(undefined)
-                  setNotice({ text: done })
-                },
-              },
-              ask,
-            )
-          }
+          onImport={(question, ask, run, done) => start({ ...question, run: () => finish(run(), done) }, ask)}
         />
       )}
       {dialog}
@@ -309,7 +270,7 @@ const Meter = ({ bytes }: { bytes: number }) => (
 function Confirm({ question: { title, detail, keep, act, failure, run }, onClose }: { question: Question; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [failed, setFailed] = useState(false)
-  useEffect(() => dialog.current!.showModal(), [])
+  useLayoutEffect(() => dialog.current!.showModal(), [])
 
   return (
     <dialog ref={dialog} className="confirm" aria-labelledby="confirm-title" onClose={onClose}>
@@ -344,7 +305,10 @@ function Confirm({ question: { title, detail, keep, act, failure, run }, onClose
 const MOVED: Notice = { text: 'A save changed while you were choosing, so nothing was replaced. Look again, then choose.', failed: true }
 
 /** Runs what the player chose, and says how it went. `rest` is where the keyboard goes if the key it was on has gone. */
-function useActions(rest: () => HTMLElement) {
+function useActions<T extends object>(read: (file: File) => Promise<T | string>, rest?: () => HTMLElement | null) {
+  const importKey = useRef<HTMLButtonElement>(null)
+  const file = useRef<HTMLInputElement>(null)
+  const [incoming, setIncoming] = useState<T>()
   const [notice, setNotice] = useState<Notice>()
   const [question, setQuestion] = useState<Question & { id: number }>()
   const asked = useRef(0)
@@ -353,7 +317,7 @@ function useActions(rest: () => HTMLElement) {
 
   useEffect(() => {
     // A delete that worked leaves no notice, but may have disabled its own key.
-    if ((notice || asked.current) && !question && usingKeyboard && document.activeElement === document.body) focusOn(rest())
+    if ((notice || asked.current) && !question && usingKeyboard && document.activeElement === document.body) focusOn(rest?.() ?? importKey.current)
   }, [notice, question])
 
   /** Asks first when something would be lost. */
@@ -373,20 +337,40 @@ function useActions(rest: () => HTMLElement) {
 
   // A dialog says it has closed a moment after it has. By then the player may have asked again, and that question has to stay.
   const dialog = question && <Confirm key={question.id} question={question} onClose={() => setQuestion((current) => (current === question ? undefined : current))} />
-  return { notice, setNotice, start, dialog, selection }
-}
 
-/** Safari would otherwise ring it after a tap. */
-const focusBack = (key: RefObject<HTMLButtonElement | null>) => key.current!.focus({ focusVisible: usingKeyboard })
+  async function choose(chosen: File) {
+    const selected = (selection.current = {})
+    // Unmount the previous review, including any unchecked games.
+    setIncoming(undefined)
+    setNotice(undefined)
+    const result = await read(chosen).catch(() => 'Could not open the file. Check your connection, refresh the page and try again.')
+    if (selected !== selection.current) return
+    if (typeof result === 'string') setNotice({ text: result, failed: true })
+    else setIncoming(result)
+  }
 
-/** An import key, with the file picker it opens. */
-function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButtonElement>; label: string; onChoose(file: File): Promise<void>; children: string }) {
-  const file = useRef<HTMLInputElement>(null)
-  return (
+  function cancel() {
+    setIncoming(undefined)
+    setNotice(undefined)
+    // Safari would otherwise ring it after a tap.
+    importKey.current?.focus({ focusVisible: usingKeyboard })
+  }
+
+  async function finish(replacement: Promise<boolean>, text: string, done?: () => void) {
+    const selected = selection.current
+    const replaced = await replacement
+    if (selected !== selection.current) return
+    if (!replaced) return setNotice(MOVED)
+    done?.()
+    setIncoming(undefined)
+    setNotice({ text })
+  }
+
+  const fileKey = (label: string, action: string) => (
     <>
-      <button className="key" type="button" ref={keyRef} data-resume={children} onClick={() => file.current!.click()}>
+      <button className="key" type="button" ref={importKey} data-resume={action} onClick={() => file.current!.click()}>
         <ActionIcon name="import" />
-        {children}
+        {action}
       </button>
       <input
         ref={file}
@@ -396,13 +380,14 @@ function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButton
         hidden
         onChange={({ target }) => {
           const [chosen] = target.files!
-          if (chosen) void onChoose(chosen)
+          if (chosen) void choose(chosen)
           // Choosing the same file again counts as a change.
           target.value = ''
         }}
       />
     </>
   )
+  return { notice, setNotice, start, dialog, incoming, cancel, fileKey, finish }
 }
 
 /** Which copy leads by `by`, and by how much. */
@@ -488,13 +473,14 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   const { user } = account
   const [picked, setPicked] = useState<Side>()
   const [text, setText] = useState<string>()
-  const [backup, setBackup] = useState<Backup & { name: string; bundled: boolean }>()
-  const importKey = useRef<HTMLButtonElement>(null)
   const [lifetime] = useState(() => new AbortController())
   useEffect(() => () => lifetime.abort(), [lifetime])
   const tabs = useRef<HTMLDivElement>(null)
   // The copy that was changed is the place to carry on from.
-  const { notice, setNotice, start, dialog, selection } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
+  const { notice, setNotice, start, dialog, incoming: backup, cancel, fileKey, finish } = useActions(
+    (file) => readBackup(game, file),
+    () => tabs.current!.querySelector<HTMLElement>('[data-entry]'),
+  )
   const side = picked ?? preferred(standing)
 
   function tab(id: Side) {
@@ -537,16 +523,6 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ? 'Nothing here yet. The save goes up by itself once you play signed in.'
         : 'Sign in to see your cloud save.'
 
-  async function finish(replacement: Promise<boolean>, where: Side, done: string) {
-    const selected = selection.current
-    const replaced = await replacement
-    if (selected !== selection.current) return
-    if (!replaced) return setNotice(MOVED)
-    setPicked(where)
-    setBackup(undefined)
-    setNotice({ text: done })
-  }
-
   const replaceHere = {
     title: `Replace the ${game.name} save on this device?`,
     keep: 'Keep it',
@@ -569,7 +545,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         keep: cloud ? 'Keep cloud save' : 'Keep separate',
         act: cloud ? 'Replace cloud save' : 'Upload save',
         failure: 'Could not upload the save. Check your connection and try again.',
-        run: () => finish(uploadDevice(game, user!, body, standing), 'cloud', 'Uploaded to the cloud.'),
+        run: () => finish(uploadDevice(game, user!, body, standing), 'Uploaded to the cloud.', () => setPicked('cloud')),
       },
       !!cloud || !!elsewhere,
     )
@@ -581,7 +557,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ...replaceHere,
         detail: `The cloud save, saved ${ago(cloud!.updatedAt)}, ${lostHere}`,
         failure: 'Could not restore the save. Check your connection and try again.',
-        run: () => finish(restoreCloud(game, user!, standing, lifetime.signal), 'device', 'Restored to this device.'),
+        run: () => finish(restoreCloud(game, user!, standing, lifetime.signal), 'Restored to this device.', () => setPicked('device')),
       },
       !!device,
     )
@@ -592,7 +568,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
         ...replaceHere,
         detail: `The save in the file (${summary(backup!)}) ${lostHere}`,
         failure: 'Could not import the save. This browser may be out of space.',
-        run: () => finish(importBackups([backup!], user, standings), 'device', 'Imported to this device.'),
+        run: () => finish(importBackups([backup!], user, standings), 'Imported to this device.', () => setPicked('device')),
       },
       !!device,
     )
@@ -619,22 +595,6 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       },
       true,
     )
-  }
-
-  async function choose(file: File) {
-    const selected = (selection.current = {})
-    setBackup(undefined)
-    const read = await readBackup(game, file)
-    if (selected !== selection.current) return
-    const failed = typeof read === 'string'
-    setBackup(failed ? undefined : { ...read, name: file.name })
-    setNotice(failed ? { text: read, failed } : undefined)
-  }
-
-  function cancelImport() {
-    setBackup(undefined)
-    setNotice(undefined)
-    focusBack(importKey)
   }
 
   const incoming = useMemo(() => backup && device && against(backup, device), [backup, device])
@@ -689,7 +649,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       </pre>
       {backup ? (
         // Its own element, so that its key takes the focus when it replaces the sync controls.
-        <Incoming key="import" label="Save to import" onCancel={cancelImport}>
+        <Incoming key="import" label="Save to import" onCancel={cancel} onImport={bringIn} action="Import save">
           <div>
             <strong>{summary(backup)}</strong>
             <p className="file">{backup.name}</p>
@@ -705,9 +665,6 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
               {backup.bundled && ` Only the ${game.name} save is taken from this file.`}
             </p>
           </div>
-          <ImportKeys onCancel={cancelImport} onImport={bringIn}>
-            Import save
-          </ImportKeys>
         </Incoming>
       ) : (
         (canUpload || canRestore) && (
@@ -740,9 +697,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           <ActionIcon name="export" />
           Export JSON
         </button>
-        <FileKey keyRef={importKey} label={`${game.name} save file`} onChoose={choose}>
-          Import JSON
-        </FileKey>
+        {fileKey(`${game.name} save file`, 'Import JSON')}
         <button className="key danger" type="button" data-resume={`delete-${side}`} disabled={!save} onClick={remove}>
           <ActionIcon name="delete" />
           {side === 'cloud' ? 'Delete cloud save' : 'Delete from this device'}

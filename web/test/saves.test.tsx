@@ -53,6 +53,14 @@ it('opens the game named by a new history entry while Saves is already mounted',
   expect(scrolled.mock.calls).toEqual([[GAMES[0]!.name], [GAMES[1]!.name]])
 })
 
+async function pick(input: HTMLInputElement, file: File) {
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] })
+  await act(async () => {
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await vi.dynamicImportSettled()
+  })
+}
+
 it.each(['bundle', 'single'])('keeps the next %s selection when an earlier import finishes refreshing', async (kind) => {
   let finish!: (response: Response) => void
   const session = new Promise<Response>((resolve) => { finish = resolve })
@@ -61,11 +69,7 @@ it.each(['bundle', 'single'])('keeps the next %s selection when an earlier impor
   const input = document.querySelector<HTMLInputElement>(kind === 'bundle' ? 'header input' : '.inspector input')!
   async function choose(name: string, saves: object = { cyberworlds: { source: 'device', save: { forge: { act: 1 } } } }) {
     const file = new File([JSON.stringify({ saves })], name)
-    Object.defineProperty(input, 'files', { configurable: true, value: [file] })
-    await act(async () => {
-      input.dispatchEvent(new Event('change', { bubbles: true }))
-      await vi.dynamicImportSettled()
-    })
+    await pick(input, file)
     expect(document.querySelector('.file')?.textContent).toBe(name)
   }
   await choose('first.json')
@@ -79,4 +83,35 @@ it.each(['bundle', 'single'])('keeps the next %s selection when an earlier impor
   await choose('second.json')
   await act(async () => finish(Response.json({ authenticated: false })))
   expect(document.querySelector('.file')?.textContent).toBe('second.json')
+})
+
+it('ignores a late file error after a new selection', async () => {
+  await render()
+  const input = document.querySelector<HTMLInputElement>('.inspector input')!
+  const file = new File(['{"career":{}}'], 'save.json')
+  const earlier = new File(['{}'], 'earlier.json')
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const bytes = earlier.arrayBuffer()
+  vi.spyOn(earlier, 'arrayBuffer').mockImplementation(() => gate.then(() => bytes))
+  await pick(input, earlier)
+  await pick(input, file)
+  await act(async () => release())
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  expect(document.querySelector('.file')?.textContent).toBe(file.name)
+})
+
+it('applies each bundle choice and starts over when the same file is picked again', async () => {
+  await render()
+  const input = document.querySelector<HTMLInputElement>('header input')!
+  const saves = {
+    cyberworlds: { source: 'device', save: { forge: { act: 1 } } },
+    fuhdev: { source: 'device', save: { 'fuhdev.ride.v1': { route: 2 } } },
+  }
+  const file = new File([JSON.stringify({ saves })], 'bundle.json')
+  await pick(input, file)
+  act(() => document.querySelectorAll<HTMLButtonElement>('[role=checkbox]').forEach((button) => button.click()))
+  expect(document.querySelector('.main')?.textContent).toBe('Import 0 saves')
+  await pick(input, file)
+  expect(document.querySelector('.main')?.textContent).toBe('Import 2 saves')
 })

@@ -302,6 +302,52 @@ test.describe('the keyboard', () => {
     await expect(title('Fuh You Dev Tycoon')).toBeVisible()
   })
 
+  test('a modifier alone leaves a pending pointer navigation in pointer mode', async ({ page }) => {
+    await openLibrary(page)
+    const release = await hold(page, /\/Support-/)
+    const request = page.waitForRequest(/\/Support-/)
+    await page.getByRole('navigation').getByRole('link', { name: 'Support' }).click()
+    await request
+    await page.keyboard.press('Shift')
+    release()
+    await expect(page.locator('.support')).toBeVisible()
+    await expect(page.locator('.support [data-first]')).not.toBeFocused()
+  })
+
+  test('keyboard Back restores the link used for pointer navigation', async ({ page }) => {
+    await openLibrary(page)
+    const details = page.getByRole('link', { name: 'Details' })
+    await details.click()
+    await expect(page.locator('.game')).toBeVisible()
+    // The browser handles the shortcut. Playwright sends the history change separately.
+    expect(await leavesAlone(page, 'ArrowLeft', 'altKey')).toBe(true)
+    await page.goBack()
+    await expect(details).toBeFocused()
+  })
+
+  test('composition keys leave navigation and shortcuts alone', async ({ page }) => {
+    await openLibrary(page)
+    await page.locator('.hero .play').focus()
+    const leftAlone = await page.evaluate(() =>
+      ['ArrowLeft', '2', '?'].map((key) => document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, isComposing: true }),
+      )),
+    )
+    expect(leftAlone).toEqual([true, true, true])
+    await expect(page.locator('.hero .play')).toHaveAccessibleName('Play NIGHTLINE 90')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+
+  test('Escape from a direct link keeps the focused card above the legend in a short window', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 360 })
+    await page.goto(`${STORE}support/`, { waitUntil: 'networkidle' })
+    await page.keyboard.press('Escape')
+    const game = card(page, 'NIGHTLINE')
+    await expect(game).toBeFocused()
+    const box = await game.boundingBox()
+    expect(box!.y + box!.height).toBeLessThan((await page.locator('.legend').boundingBox())!.y)
+  })
+
   test('Escape comes back to the card of the game on show from Saves, Support and a game', async ({ page }) => {
     await openLibrary(page)
     for (const [index, name] of ['Saves', 'Support'].entries()) {
@@ -1208,6 +1254,24 @@ test.describe('a controller', () => {
     await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
     await expect(button('Import bundle')).toBeFocused()
     expect(await page.evaluate(() => [localStorage.getItem('cyberworlds.journey'), localStorage.getItem('fuhdev.ride.v1')])).toEqual([JSON.stringify(journey('zenith', 'forge')), null])
+  })
+
+  test('the D-pad reaches both ends of the shortcuts in a short window', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 360 })
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await press(page, MENU)
+    const sheet = page.getByRole('dialog', { name: 'Shortcuts' })
+    const close = sheet.getByRole('button', { name: 'Close' })
+    await expect(close).toBeFocused()
+    await press(page, 12) // Up
+    await expect(sheet.getByRole('heading')).toBeInViewport({ ratio: 1 })
+    await press(page, DOWN)
+    await expect(close).toBeInViewport({ ratio: 1 })
+    await press(page, B)
+    await expect(sheet).toBeHidden()
+    expect(await page.evaluate(() => scrollY)).toBe(0)
   })
 
   test('Menu toggles the shortcuts and B or Close returns focus to the game', async ({ page }) => {

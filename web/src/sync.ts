@@ -1,14 +1,12 @@
-import { type GameId, MAX_SAVE_BYTES, parseJson, type PlaySummary, type User } from 'kslop/contract'
-import { FUHDEV_KEYS, isRecord, isRideSlot, isRoute } from 'kslop/progress'
+import { MAX_SAVE_BYTES, parseJson, type PlaySummary, type User } from 'kslop/contract'
+import { isRecord } from 'kslop/progress'
 import { noteKey, readNote, type SyncNote, writeDevice, writeNote } from 'kslop/storage'
 import { currentUser, refresh } from './account'
-import type { Game } from './catalog'
-import { cloudText, hasSettings, isSetting, WIRT_RECORDS, withoutGhost } from './check'
+import { type Game, GAMES } from './catalog'
+import { accepts, cloudText, type Fields, onto, withoutGhost } from './check'
 import { fetchSave, putSave } from './cloud'
 import { MAX_FILE_BYTES } from './export'
-import { bytesOf, type DeviceSave, noteName, parsedDeviceSave, readDeviceSave, size, type Standing, type Standings } from './standing'
-
-export type Fields = Record<string, unknown>
+import { bytesOf, type DeviceSave, noteName, readDeviceSave, savedTime, size, type Standing, type Standings } from './standing'
 
 /** A save read from a file, not yet on this device. */
 export interface Backup {
@@ -18,100 +16,63 @@ export interface Backup {
   bytes: number
   progress: PlaySummary | null
   /** Only in a file from Export all saves, and not in the first of those. */
-  savedAt?: number
+  savedAt?: number | null
+  exportedAt?: number | null
 }
 
-export const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
-export const NOT_JSON = 'This file could not be read as JSON. Choose one made with'
+const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
+export const NOT_A_BUNDLE = 'This is not a file from Export all saves. A single game’s save goes in with Import JSON, under that game.'
 
-/** What the file says, or undefined when it is not JSON. */
-export const parse = async (file: File): Promise<unknown> => {
+/** Both pickers understand the same bundle, including older exports without a date. */
+export async function readFile(file: File, single = false) {
+  if (file.size > GAMES.length * MAX_FILE_BYTES) return tooLarge()
+  let json: unknown
   try {
-    return parseJson(await file.arrayBuffer())
+    json = parseJson(await file.arrayBuffer())
   } catch {
-    return undefined
+    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
+    return `This file could not be read as JSON. Choose one made with ${single ? 'Export JSON' : 'Export all saves'}.`
   }
-}
-
-/** The entries of a file from Export all saves. No game keeps a save in this shape. */
-export const bundled = (json: unknown) => (isRecord(json) && isRecord(json.saves) ? json.saves : null)
-
-/** Whether what is in a file is one of this game's saves. */
-const ACCEPTS: Record<GameId, (save: Fields) => boolean> = {
-  'nightline-90': ({ career, best }) => isRecord(career) || (isRecord(best) && typeof best.score === 'number'),
-  cyberworlds(save) {
-    const worlds = Object.values(save)
-    return worlds.length > 0 && worlds.every((world) => isRecord(world) && ('awakened' in world || 'act' in world))
-  },
-  fuhdev({ 'fuhdev.slot': slot = 0, ...rides }) {
-    const found = Object.entries(rides)
-    return (
-      isRideSlot(slot) &&
-      found.length > 0 &&
-      found.every(([key, ride]) => FUHDEV_KEYS.includes(key) && isRecord(ride) && isRoute(ride.route))
-    )
-  },
-  'wirt-dash'(save) {
-    let any = false
-    for (let i = 0; i < WIRT_RECORDS.length; i++) {
-      const name = WIRT_RECORDS[i]!
-      if (!(name in save)) continue
-      const table = save[name]
-      if (!isRecord(table)) return false
-      for (const track of Object.keys(table)) {
-        if (!/^(?:[1-9]|10)$/.test(track)) return false
-      }
-      any = true
-    }
-    return any || typeof save.legacyTrack === 'number'
-  },
+  if (!isRecord(json) || !isRecord(json.saves)) {
+    if (single && file.size > MAX_FILE_BYTES) return tooLarge()
+    return { json, saves: null, exportedAt: null }
+  }
+  const { saves, exportedAt } = json
+  if (exportedAt === undefined) return { saves, exportedAt: null }
+  // Date.parse alone accepts partial dates and rolls impossible days into the next month.
+  if (typeof exportedAt !== 'string') return NOT_A_BUNDLE
+  const date = new Date(exportedAt)
+  if (date.toJSON() !== exportedAt || date.getTime() < 0) return NOT_A_BUNDLE
+  return { saves, exportedAt: date.getTime() }
 }
 
 /** The save ready to import, what is wrong with it, or null when it is not this game's. */
 export function check(game: Game, save: unknown): Backup | string | null {
-  if (!isRecord(save) || !ACCEPTS[game.id](save)) return null
+  if (!accepts(game, save)) return null
   const text = JSON.stringify(save)
   const bytes = bytesOf(text)
-  const shared =
-    bytes > MAX_SAVE_BYTES && game.id === 'nightline-90' && isRecord(save.best) && 'replay' in save.best ? bytesOf(withoutGhost(save)) : bytes
-  if (bytes > MAX_FILE_BYTES || shared > MAX_SAVE_BYTES) return tooLarge(`${game.name} save`)
+  if (bytes > MAX_SAVE_BYTES && (bytes > MAX_FILE_BYTES || game.id !== 'nightline-90' || bytesOf(withoutGhost(save, text)) > MAX_SAVE_BYTES)) {
+    return tooLarge(`${game.name} save`)
+  }
   return { game, save, text, bytes, progress: game.progress(save) }
 }
 
 /** The same for a game's entry in a file from Export all saves. */
-export function checkEntry(game: Game, entry: unknown): Backup | string | null {
+export function checkEntry(game: Game, entry: unknown, exportedAt: number | null): Backup | string | null {
   const { source, savedAt, save } = isRecord(entry) ? entry : {}
   const read = check(game, source === 'cloud' || source === 'device' ? save : null)
-  return read && typeof read !== 'string' && typeof savedAt === 'number' ? { ...read, savedAt } : read
+  return read && typeof read !== 'string' ? { ...read, savedAt: savedTime(savedAt), exportedAt } : read
 }
 
 /** This game's save in a file made by Export JSON or Export all saves, or what to tell the player is wrong with it. */
-export async function readBackup(game: Game, file: File): Promise<(Backup & { bundled: boolean }) | string> {
-  if (file.size > MAX_FILE_BYTES) return tooLarge()
-  const json = await parse(file)
-  if (json === undefined) return `${NOT_JSON} Export JSON.`
-  const saves = bundled(json)
+export async function readBackup(game: Game, file: File): Promise<(Backup & { bundled: boolean; name: string }) | string> {
+  const parsed = await readFile(file, true)
+  if (typeof parsed === 'string') return parsed
+  const { saves, exportedAt } = parsed
   if (saves && !(game.id in saves)) return `There is no ${game.name} save in this file. Import bundle, at the top of this page, takes the saves it has.`
-  const read = saves ? checkEntry(game, saves[game.id]) : check(game, json)
+  const read = saves ? checkEntry(game, saves[game.id], exportedAt) : check(game, parsed.json)
   if (!read) return `This is not a ${game.name} save. Choose a file exported from this game.`
-  return typeof read === 'string' ? read : { ...read, bundled: !!saves }
-}
-
-/** Puts a save over the one here. Settings that the new one does not carry stay, and so does the ghost of the same best run. */
-function onto(game: Game, save: Fields, device: DeviceSave | null): Fields {
-  if (!device || !hasSettings(game.id)) return save
-  const here = parsedDeviceSave(device) ?? (JSON.parse(device.text) as Fields)
-  let settings: Fields | undefined
-  for (const field in here) {
-    if (Object.hasOwn(here, field) && isSetting(game.id, field)) (settings ??= Object.create(null) as Fields)[field] = here[field]
-  }
-  const [ours, theirs] = [here.best, save.best] as ({ score?: number; replay?: unknown } | null | undefined)[]
-  const keepReplay =
-    game.id === 'nightline-90' && !!ours?.replay && !!theirs && !theirs.replay && typeof ours.score === 'number' && ours.score === theirs.score
-  if (!settings && !keepReplay) return save
-  const next: Fields = settings ? { ...settings, ...save } : { ...save }
-  if (keepReplay) next.best = { ...theirs, replay: ours!.replay }
-  return next
+  return typeof read === 'string' ? read : { ...read, bundled: !!saves, name: file.name }
 }
 
 /** What to keep under each key for a save and whose it is. Null clears the key. */
@@ -167,7 +128,7 @@ export async function restoreCloud(game: Game, user: User, { cloud, device }: St
     if (!currentUser(user)) return false
     const save = await fetchSave(game.id)
     if (signal?.aborted || !currentUser(user) || save?.etag !== cloud!.etag || !unchanged(game, device)) return false
-    if (!isRecord(save.payload) || !ACCEPTS[game.id](save.payload)) throw new Error('Invalid cloud save')
+    if (!accepts(game, save.payload)) throw new Error('Invalid cloud save')
     writeDevice(
       valuesOf(game, onto(game, save.payload, device), {
         userId: user.id,

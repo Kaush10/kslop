@@ -1,7 +1,7 @@
 import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import type { Game } from './catalog'
 import { ActionIcon } from './export'
-import { focusOn, usingKeyboard } from './focus'
+import { focusOn, shortcut, usingKeyboard } from './focus'
 import styles from './lightbox.css?inline'
 import { useStrip } from './useStrip'
 
@@ -52,7 +52,7 @@ export function Lightbox({
 
   // A click on a picture can leave the focus on nothing. Listen before the page's own arrow keys.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (!dialog.current!.open || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+    if (!dialog.current!.open || !shortcut(event)) return
     const to = press(event.key)
     if (to === undefined) return
     event.preventDefault()

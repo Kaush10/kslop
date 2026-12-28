@@ -122,7 +122,7 @@ export function App() {
       const link = lastLink()
       const target = link ?? document.querySelector<HTMLElement>('[data-first]')
       focusOn(target, { preventScroll: !link })
-      if (!link && route.view === 'game') target?.scrollIntoView({ block: 'nearest' })
+      if (!link) target?.scrollIntoView({ block: 'nearest' })
     }
     if (dialog.current?.open) {
       // History can move while a modal still makes the new page inert.

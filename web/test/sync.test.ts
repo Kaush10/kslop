@@ -4,7 +4,7 @@ import { currentUser, getAccount, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
 import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
-import { readSave } from '../src/export'
+import { MAX_FILE_BYTES, readSave } from '../src/export'
 import { against } from '../src/import-ui'
 import { navigate, parse, paths } from '../src/router'
 import { allStandings, standing } from '../src/standing'
@@ -76,6 +76,19 @@ it('can reimport a Nightline ghost even when indentation alone takes it over the
   expect(typeof backup !== 'string' && backup.text === text).toBe(true)
 })
 
+it('still caps a single JSON file before compacting its whitespace', async () => {
+  const padded = new File([' '.repeat(MAX_FILE_BYTES), JSON.stringify(journey)], 'save.json')
+  expect(await readBackup(game, padded)).toMatch(/file is too large/)
+})
+
+it('can pick one game from a bundle larger than the limit for a single file', async () => {
+  const ghost = { best: { score: 12, replay: 'x'.repeat(MAX_FILE_BYTES - 100) } }
+  const saves = { 'nightline-90': { source: 'device', save: ghost }, cyberworlds: { source: 'cloud', save: journey } }
+  const file = new File([JSON.stringify({ saves })], 'saves.json')
+  expect(file.size).toBeGreaterThan(MAX_FILE_BYTES)
+  expect(await readBackup(game, file)).toMatchObject({ save: journey, bundled: true })
+})
+
 it('rejects a replay field used to bypass the limit outside the Nightline ghost', async () => {
   const save = { zenith: { awakened: true, replay: 'x'.repeat(256 * 1024) } }
   expect(await readBackup(game, new File([JSON.stringify(save)], 'save.json'))).toMatch(/too large/)
@@ -91,7 +104,7 @@ it('calls a save in a file newer or older only when a time in the file proves it
     const bundle = await readBundle(new File([JSON.stringify(content)], 'saves.json'))
     if (typeof bundle === 'string') throw new Error(bundle)
     const read = bundle.entries[0]!.read as Backup
-    return against(read, standing(night, guest).device!, bundle.exportedAt ?? undefined).status
+    return against(read, standing(night, guest).device!).status
   }
   // Nothing here says when this device saved.
   expect(await stands(elsewhere, 3000)).toBe('Differs from this device')
@@ -105,7 +118,24 @@ it('calls a save in a file newer or older only when a time in the file proves it
   // A file from before saves had a time. One made earlier than the save here cannot have a newer one, and a later one can have either.
   expect(await stands(elsewhere, undefined, 1000)).toBe('Older than this device')
   expect(await stands(elsewhere, undefined, 3000)).toBe('Differs from this device')
-  for (const savedAt of [null, '3000']) expect(await stands(elsewhere, savedAt)).toBe('Differs from this device')
+  for (const savedAt of [null, '3000', -1, 3000.5, 8.64e15 + 1]) expect(await stands(elsewhere, savedAt)).toBe('Differs from this device')
+})
+
+it('ignores damaged save times in the device note without losing its owner', () => {
+  files.set('cyberworlds.journey', JSON.stringify(journey))
+  for (const savedAt of [-1, 2000.5, 8.64e15 + 1]) {
+    files.set(noteKey('cyberworlds.journey'), JSON.stringify({ userId: user.id, savedAt }))
+    expect(standing(game, guest).device).toMatchObject({ owner: user.id, savedAt: null })
+  }
+})
+
+it('rejects malformed export dates through either file picker', async () => {
+  const saves = { cyberworlds: { source: 'device', save: journey } }
+  for (const exportedAt of ['2026', '2026-02-30T00:00:00.000Z', null]) {
+    const file = new File([JSON.stringify({ exportedAt, saves })], 'bundle.json')
+    expect(await readBundle(file)).toMatch(/not a file from Export all saves/)
+    expect(await readBackup(game, file)).toMatch(/not a file from Export all saves/)
+  }
 })
 
 it('shows a file entry that is not a save beside the ones that are', async () => {

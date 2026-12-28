@@ -87,7 +87,9 @@ export async function putSave(page: Page, game: GameId, payload: Json, etag?: st
 
 export async function getSave(page: Page, game: GameId) {
   const response = await page.request.get(`${API}/api/saves/${game}`)
-  return response.status() === 204 ? null : ((await response.json()) as { payload: Json; etag: string })
+  if (response.status() === 204) return null
+  expect(response.status()).toBe(200)
+  return (await response.json()) as { payload: Json; etag: string }
 }
 
 export async function postStats(page: Page, game: GameId, summary: PlaySummary) {

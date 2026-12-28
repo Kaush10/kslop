@@ -624,6 +624,8 @@ test('one bad save in a file is shown with the reason, and the others can still 
   await page.keyboard.press('ArrowUp')
   await expect(pick(page, 'Wirt Dash')).toBeFocused()
   await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await pick(page, 'Wirt Dash').click({ force: true })
   await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
   await button(page, 'Import 1 save').click()
   await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
@@ -683,6 +685,18 @@ test('a file that does not fit in this browser leaves every save as it was', asy
   })
   await button(page, 'Replace save').click()
   await expect(page.getByText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')).toBeVisible()
+})
+
+test('both reviews use the export time when the entry has no time of its own', async ({ page }) => {
+  await page.goto(STORE)
+  await keep(page, 'cyberworlds.journey', { zenith: { awakened: true } })
+  await keep(page, 'kslop.sync.cyberworlds.journey', { userId: null, savedAt: Date.UTC(2026, 11, 26) })
+  await open(page, 'cyberworlds')
+  const file = bundleOf({ cyberworlds: { source: 'device', save: JOURNEY } })
+  await chooseBundle(page, file)
+  await expect(pick(page, 'Cyberworlds')).toContainText('Older than this device')
+  await choose(page, file)
+  await expect(page.getByRole('region', { name: 'Save to import' })).toContainText('Older than this device')
 })
 
 test('a file with every save, opened under one game, gives that game its own save', async ({ page }) => {
@@ -763,8 +777,13 @@ test('Escape closes the file being reviewed from anywhere on the page, one at a 
     await expect(button(page, 'Import save')).toBeFocused()
   }
 
-  // The one with the focus goes first.
+  // The confirmation goes first, then the review that has focus.
   await both()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Keep it')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(button(page, 'Import save')).toBeFocused()
+  await expect(incoming(page)).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(single).toHaveCount(0)
   await expect(button(page, 'Import JSON')).toBeFocused()
@@ -773,10 +792,13 @@ test('Escape closes the file being reviewed from anywhere on the page, one at a 
   await expect(incoming(page)).toHaveCount(0)
   await expect(button(page, 'Import bundle')).toBeFocused()
 
-  // A click on the words leaves the focus on nothing. The first key after it brings the ring back.
+  // A click on the words leaves focus on nothing. Updating a row must not reorder the reviews.
   await both()
+  await pick(page, 'Cyberworlds').click()
   await incoming(page).getByText('Choose what to import').click()
   await page.keyboard.press('Escape')
+  await expect(incoming(page)).toHaveCount(0)
+  await expect(single).toBeVisible()
   await expect(page.locator(':focus')).toHaveCSS('outline-style', 'solid')
   await page.keyboard.press('Escape')
   await expect(single.or(incoming(page))).toHaveCount(0)
