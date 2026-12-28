@@ -147,6 +147,11 @@ kbd {
   font: 600 13px/1 Archivo, system-ui, sans-serif;
 }
 
+/* Round like a controller's buttons, so its B is not taken for the key. */
+.pad {
+  border-radius: 13px;
+}
+
 .icon {
   flex: none;
   width: 20px;
@@ -930,9 +935,9 @@ kbd {
 
 .picks button {
   display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1.4fr);
+  grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.3fr);
   align-items: center;
-  gap: 2px 14px;
+  gap: 2px 12px;
   width: 100%;
   min-height: 52px;
   padding: 10px 14px;
@@ -941,13 +946,14 @@ kbd {
   color: var(--ash);
 }
 
-.picks button:disabled {
-  cursor: default;
+/* What a card says of the file and of what is here starts on the same line, however many there are. */
+.picks button:not([aria-disabled]) > span {
+  align-self: start;
 }
 
-.picks button:disabled span {
-  grid-column: 3 / -1;
-  color: var(--warn);
+.picks strong,
+.picks small {
+  display: block;
 }
 
 .picks strong {
@@ -955,7 +961,22 @@ kbd {
   font-size: 16px;
 }
 
-.picks :disabled strong,
+.picks small,
+.picks .light {
+  font-size: 14px;
+}
+
+/* Still a stop for the arrow keys, for its reason to be read. */
+.picks [aria-disabled] {
+  cursor: default;
+}
+
+.picks [aria-disabled] > :last-child {
+  grid-column: 3 / -1;
+  color: var(--warn);
+}
+
+.picks [aria-disabled] strong,
 .picks [aria-checked='false'] strong {
   color: var(--slate);
 }
@@ -1081,6 +1102,7 @@ kbd {
     background: var(--obsidian);
     color: var(--ash);
     font-size: 14px;
+    white-space: nowrap;
     view-transition-name: legend;
   }
 
@@ -1100,6 +1122,16 @@ kbd {
 
   /* P needs a game to play: the one this page is about, or the one in focus. */
   :root:not(:has(.game a.play, .card:focus-within a.play, .hero:focus-within a.play)) .quick {
+    display: none;
+  }
+
+  /* Enter on a card or on Details goes to the game's page. Both words take the same room, so nothing moves. */
+  .enter span {
+    min-width: 46px;
+  }
+
+  :root:has(:is(.card, .hero) a:not(.play):focus) .enter span:first-of-type,
+  :root:not(:has(:is(.card, .hero) a:not(.play):focus)) .enter span:last-of-type {
     display: none;
   }
 }
@@ -1409,8 +1441,8 @@ kbd {
     grid-row: span 3;
   }
 
-  .picks button span,
-  .picks button:disabled span {
+  .picks button > span,
+  .picks [aria-disabled] > :last-child {
     grid-column: 2;
   }
 

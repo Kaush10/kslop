@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh, useAccount } from './account'
 import { lastPlayed } from './Activity'
@@ -153,32 +153,58 @@ export function App() {
           Shortcuts
         </button>
         {/* First of the hints, which are set from the right, so the others stay put as it comes and goes. */}
-        <span className="quick" aria-hidden="true">
-          <kbd>P</kbd>
+        <Hint className="quick" keys="P">
           Play
-        </span>
-        <span aria-hidden="true">
-          <kbd>←</kbd>
-          <kbd>→</kbd>
-          <kbd>↑</kbd>
-          <kbd>↓</kbd>
-          Move
-        </span>
-        <span aria-hidden="true">
-          <kbd>Enter</kbd>
-          {route.view === 'home' ? 'Open' : 'Choose'}
-        </span>
-        {route.view !== 'home' && (
-          <span aria-hidden="true">
-            <kbd>Esc</kbd>
+        </Hint>
+        {route.view === 'game' ? (
+          <Hint keys="PgUp PgDn" pad="LB RB">
+            Prev/Next
+          </Hint>
+        ) : (
+          <>
+            <Hint keys="← → ↑ ↓">Move</Hint>
+            <Hint className="enter" keys="Enter">
+              {route.view === 'home' ? (
+                <>
+                  <span>Open</span>
+                  <span>Details</span>
+                </>
+              ) : (
+                'Select'
+              )}
+            </Hint>
+          </>
+        )}
+        {route.view === 'home' ? (
+          <Hint keys="1–4" pad="LB RB">
+            Switch
+          </Hint>
+        ) : (
+          <Hint keys="Esc" pad="B">
             Back
-          </span>
+          </Hint>
         )}
       </footer>
       {Sheet && <Sheet dialog={dialog} />}
     </>
   )
 }
+
+const caps = (keys: string, className?: string) =>
+  keys.split(' ').map((key) => (
+    <kbd key={key} className={className}>
+      {key}
+    </kbd>
+  ))
+
+/** What some keys do on this page, and a controller's buttons for the same where they are not a given. */
+const Hint = ({ keys, pad, className, children }: { keys: string; pad?: string; className?: string; children: ReactNode }) => (
+  <span className={className} aria-hidden="true">
+    {caps(keys)}
+    {pad && <>/{caps(pad, 'pad')}</>}
+    {children}
+  </span>
+)
 
 /** Shown only when a page was opened by its address and the rest of it never came. */
 const Missing = ({ title }: { title: string }) => (

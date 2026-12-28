@@ -56,12 +56,14 @@ export async function exportSave(game: Game, standing: Standing, side: Side = pr
 
 export const savedGames = (standings: Standings) => GAMES.filter(({ id }) => standings[id].cloud ?? standings[id].device)
 
-/** Downloads one file with a save from every game that has one, and which copy each is. All of them, or it fails. */
+/** Downloads one file with a save from every game that has one, which copy each is and when it was saved. All of them, or it fails. */
 export async function exportAll(standings: Standings): Promise<void> {
   const saves = await Promise.all(
     savedGames(standings).map(async (game) => {
-      const source = preferred(standings[game.id])
-      return [game.id, { source, save: await readPayload(game, standings[game.id], source) }]
+      const standing = standings[game.id]
+      const source = preferred(standing)
+      const savedAt = standing.cloud ? standing.cloud.updatedAt : standing.device!.savedAt
+      return [game.id, { source, savedAt, save: await readPayload(game, standing, source) }]
     }),
   )
   const exportedAt = new Date().toISOString()

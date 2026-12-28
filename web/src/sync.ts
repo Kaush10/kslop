@@ -17,6 +17,8 @@ export interface Backup {
   text?: string
   bytes: number
   progress: PlaySummary | null
+  /** Only in a file from Export all saves, and not in the first of those. */
+  savedAt?: number
 }
 
 export const tooLarge = (what = 'file') => `This ${what} is too large. A save can be up to ${size(MAX_SAVE_BYTES)}.`
@@ -76,6 +78,13 @@ export function check(game: Game, save: unknown): Backup | string | null {
   return { game, save, text, bytes, progress: game.progress(save) }
 }
 
+/** The same for a game's entry in a file from Export all saves. */
+export function checkEntry(game: Game, entry: unknown): Backup | string | null {
+  const { source, savedAt, save } = isRecord(entry) ? entry : {}
+  const read = check(game, source === 'cloud' || source === 'device' ? save : null)
+  return read && typeof read !== 'string' && typeof savedAt === 'number' ? { ...read, savedAt } : read
+}
+
 /** This game's save in a file made by Export JSON or Export all saves, or what to tell the player is wrong with it. */
 export async function readBackup(game: Game, file: File): Promise<(Backup & { bundled: boolean }) | string> {
   if (file.size > MAX_FILE_BYTES) return tooLarge()
@@ -83,9 +92,7 @@ export async function readBackup(game: Game, file: File): Promise<(Backup & { bu
   if (json === undefined) return `${NOT_JSON} Export JSON.`
   const saves = bundled(json)
   if (saves && !(game.id in saves)) return `There is no ${game.name} save in this file. Import bundle, at the top of this page, takes the saves it has.`
-  const entry = saves?.[game.id]
-  const valid = isRecord(entry) && (entry.source === 'cloud' || entry.source === 'device')
-  const read = check(game, !saves ? json : valid ? entry.save : null)
+  const read = saves ? checkEntry(game, saves[game.id]) : check(game, json)
   if (!read) return `This is not a ${game.name} save. Choose a file exported from this game.`
   return typeof read === 'string' ? read : { ...read, bundled: !!saves }
 }
