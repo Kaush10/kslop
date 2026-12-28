@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { type Game, GAMES, GAMES_BY_ID } from './catalog'
 import { MAX_FILE_BYTES, type Side } from './export'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
-import { ago, type Standings } from './standing'
+import type { Standings } from './standing'
 import { type Backup, bundled, check, type Fields, importBackups, NOT_JSON, parse, tooLarge } from './sync'
+import { When } from './ui'
 
 /** What Export all saves puts in a file. A save that cannot be imported has the reason in its place. */
 export interface Bundle {
@@ -91,7 +92,11 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
         <strong>Choose what to import</strong>
         <p className="file">{name}</p>
         <p>
-          {exportedAt !== null && `Exported ${ago(exportedAt)}. `}
+          {exportedAt !== null && (
+            <>
+              Exported <When time={exportedAt} />.{' '}
+            </>
+          )}
           {entries.some(({ game }) => standings[game.id].cloud) && 'Cloud saves stay as they are.'}
         </p>
       </div>

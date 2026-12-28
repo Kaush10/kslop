@@ -275,6 +275,11 @@ test('the preview shows a real conflict without touching real saves', async ({ p
   await expect(chooser).toBeHidden()
   await expect(page.locator('.demo dl')).toHaveText('This device17 of 48 starsCloud17 of 48 stars')
   expect(await page.evaluate(() => localStorage.getItem('nightline90'))).toBeNull()
+
+  // Leaving the page ends the pretend session, which is not one of the game's.
+  await page.goto(STORE)
+  await expect(card(page, 'NIGHTLINE 90')).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('kslop.play.nightline-90'))).toBeNull()
 })
 
 test('the library still works when the API is down', async ({ page }) => {
@@ -296,13 +301,13 @@ test('storefront status stays honest across missing, matching, and diverged loca
   await signIn(page, newName())
   await putSave(page, 'nightline-90', cloudSave)
 
-  const expectStanding = async (label: 'In cloud just now' | 'Synced just now', onCard: string = label) => {
+  const expectStanding = async (label: 'In cloud just now' | 'Synced just now', inBrief: string = label) => {
     await page.goto(STORE)
-    await expect(card(page, 'NIGHTLINE 90')).toContainText(onCard)
+    await expect(card(page, 'NIGHTLINE 90')).toContainText(inBrief)
     await page.goto(`${STORE}games/nightline-90/`)
     await expect(page.locator('.playbar').getByText(label)).toBeVisible()
     await page.goto(`${STORE}saves/#nightline-90`)
-    await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toContainText(label)
+    await expect(page.locator('.slot').filter({ hasText: 'NIGHTLINE 90' })).toContainText(inBrief)
   }
 
   // Cloud save exists, no local save on this device.
@@ -312,7 +317,7 @@ test('storefront status stays honest across missing, matching, and diverged loca
   await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(cloudSave))
   await expectStanding('Synced just now')
 
-  // Diverged local save with identical byte length must drop back to In cloud, and its card says why the light is amber.
+  // Diverged local save with identical byte length must drop back to In cloud, and its card and slot say why the light is amber.
   await page.evaluate((text) => localStorage.setItem('nightline90', text), JSON.stringify(sameLengthDiverged))
   await expectStanding('In cloud just now', 'Copies differ')
 

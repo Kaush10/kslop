@@ -13,6 +13,33 @@ async function openLibrary(page: Page) {
   await expect(strip(page)).toBeVisible()
 }
 
+/** Stops every game from opening, so that the storefront is still there for the next press, and keeps count of them. */
+const stopGames = (page: Page) =>
+  page.addInitScript(() => {
+    const started: string[] = []
+    Object.assign(window, { started })
+    addEventListener('click', (event) => {
+      const play = (event.target as Element).closest<HTMLAnchorElement>('a.play')
+      if (!play) return
+      event.preventDefault()
+      started.push(play.pathname)
+    })
+  })
+/** The games started since the page was opened. */
+const started = (page: Page) => page.evaluate(() => (window as unknown as { started: string[] }).started)
+/** Moves the page's clock past the second in which another press does nothing. */
+const later = (page: Page) =>
+  page.evaluate(() => {
+    const now = performance.now.bind(performance)
+    performance.now = () => now() + 2000
+  })
+/** Sends a key with a modifier to whatever has the focus, and says whether the page left it to the browser. */
+const leavesAlone = (page: Page, key: string, modifier: 'altKey' | 'ctrlKey' | 'metaKey') =>
+  page.evaluate(
+    ([key, modifier]) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, [modifier]: true, bubbles: true, cancelable: true })),
+    [key, modifier] as const,
+  )
+
 async function openSaves(page: Page, hash = '') {
   await page.goto(`${STORE}saves/${hash}`)
   await expect(page.locator('.account')).toHaveAttribute('data-status', /guest|signed-in/)
@@ -41,8 +68,8 @@ test.describe('the activity strip', () => {
     await keep(page, { nightline90: { version: 1, career: { stars: { 'hub-0': 2 } } } })
     await putSave(page, 'cyberworlds', { zenith: { awakened: true }, forge: { awakened: true } }, (await getSave(page, 'cyberworlds'))!.etag)
     await both({ 'NIGHTLINE 90': 'Local newer', Cyberworlds: 'Cloud newer' })
-    // The words on the row are as they were, and its light agrees with the strip.
-    await expect(slot(page, 'NIGHTLINE 90').locator('.light')).toHaveText('In cloud just now')
+    // The row below says the same as the strip.
+    await expect(slot(page, 'NIGHTLINE 90').locator('.light')).toHaveText('Local newer')
     await expect(slot(page, 'NIGHTLINE 90').locator('.light')).toHaveAttribute('data-light', 'warn')
 
     // Then the first is played somewhere else too.
@@ -222,6 +249,24 @@ test.describe('the keyboard', () => {
     await expect(card(page, 'Cyberworlds')).toBeFocused()
   })
 
+  test('Up goes from any card to the Spotlight and then the top bar, and Down comes back the same way', async ({ page }) => {
+    await openLibrary(page)
+    const hero = page.getByRole('region', { name: 'Spotlight' })
+    const library = page.getByRole('navigation').getByRole('link', { name: 'Library' })
+    for (const [index, name] of ['NIGHTLINE', 'Cyberworlds', 'Fuh You Dev Tycoon', 'Wirt Dash'].entries()) {
+      await page.keyboard.press(String(index + 1))
+      await expect(card(page, name)).toBeFocused()
+      await page.keyboard.press('ArrowUp')
+      await expect(hero.locator('.play')).toBeFocused()
+      await page.keyboard.press('ArrowUp')
+      await expect(library).toBeFocused()
+      await page.keyboard.press('ArrowDown')
+      await expect(hero.locator('.play')).toBeFocused()
+      await page.keyboard.press('ArrowDown')
+      await expect(card(page, name)).toBeFocused()
+    }
+  })
+
   test('1 to 4 turn to a game, and leave the focus on PLAY if it is there', async ({ page }) => {
     await openLibrary(page)
     const title = (name: string) => page.getByRole('heading', { level: 1, name })
@@ -281,6 +326,200 @@ test.describe('the keyboard', () => {
     await openSaves(page, '#wirt-dash')
     await page.keyboard.press('Escape')
     await expect(card(page, 'Wirt Dash')).toBeFocused()
+  })
+
+  test('Escape comes back to the control that was used, and scrolls to it', async ({ page }) => {
+    await openLibrary(page)
+    await keep(page, { 'fuhdev.ride.v1': { route: 2 }, 'kslop.launched.fuhdev': Date.now() })
+    await openLibrary(page)
+    const details = page.getByRole('link', { name: 'Details' })
+    await details.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.playbar .play')).toBeFocused()
+    const manage = page.getByRole('link', { name: 'Manage save' })
+    await manage.focus()
+    await page.keyboard.press('Enter')
+    await expect(slot(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(manage).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(details).toBeFocused()
+
+    const saves = strip(page).getByRole('link', { name: 'Open Saves' })
+    await saves.focus()
+    await page.keyboard.press('Enter')
+    await expect(slot(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(saves).toBeFocused()
+    await expect(saves).toBeInViewport({ ratio: 1 })
+
+    // The top bar still leads back to the card, whatever was used before it.
+    await page.getByRole('navigation').getByRole('link', { name: 'Support' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`${STORE}support/`)
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+  })
+
+  test('a second Escape before the Library is back on screen changes nothing', async ({ page }) => {
+    await openLibrary(page)
+    await page.keyboard.press('3')
+    const play = page.locator('.playbar .play')
+    await page.keyboard.press('Enter')
+    await expect(play).toBeFocused()
+    // By then the address is the Library's, and the game is still on screen.
+    await page.evaluate(() => {
+      addEventListener('popstate', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), { once: true })
+    })
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await expect(page).toHaveURL(STORE)
+
+    // Two at once are one step back, not two, which would leave the site.
+    await page.keyboard.press('Enter')
+    await expect(play).toBeFocused()
+    await page.evaluate(() => {
+      for (let i = 0; i < 2; i++) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(play).toBeFocused()
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  })
+
+  test('Escape held down closes the screenshots and stays on the game', async ({ page }) => {
+    await openLibrary(page)
+    await page.keyboard.press('3')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.playbar .play')).toBeFocused()
+    const enlarge = page.getByRole('button', { name: /^View full screen/ })
+    const box = page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
+    await enlarge.focus()
+    await page.keyboard.press('Enter')
+    await expect(box).toBeVisible()
+    await page.keyboard.down('Escape')
+    await expect(box).toHaveCount(0)
+    await page.keyboard.down('Escape')
+    await page.keyboard.up('Escape')
+    // Had the page been left, there would be no pictures to open again.
+    await page.keyboard.press('Enter')
+    await expect(box).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(enlarge).toBeFocused()
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  })
+
+  test('an arrow with a modifier is left to the browser in the Spotlight', async ({ page }) => {
+    await openLibrary(page)
+    await page.keyboard.press('1')
+    await page.keyboard.press('ArrowUp')
+    const hero = page.getByRole('region', { name: 'Spotlight' })
+    await expect(hero.getByRole('link', { name: 'Play NIGHTLINE' })).toBeFocused()
+    for (const modifier of ['altKey', 'metaKey', 'ctrlKey'] as const) {
+      expect(await leavesAlone(page, 'ArrowLeft', modifier)).toBe(true)
+      await expect(hero.getByRole('link', { name: 'Play NIGHTLINE' })).toBeFocused()
+    }
+    await page.keyboard.press('ArrowLeft')
+    await expect(hero.getByRole('link', { name: 'Play Wirt Dash' })).toBeFocused()
+  })
+
+  for (const place of ['its card', 'Details', 'its own page']) {
+    test(`P pressed twice on ${place} starts the game once`, async ({ page }) => {
+      await stopGames(page)
+      if (place === 'its own page') {
+        // With nothing in focus yet.
+        await page.goto(`${STORE}games/fuhdev/`, { waitUntil: 'networkidle' })
+      } else {
+        await openLibrary(page)
+        await page.keyboard.press('3')
+        await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+        if (place === 'Details') await page.getByRole('link', { name: 'Details' }).focus()
+      }
+      await page.keyboard.press('p')
+      await page.keyboard.press('Shift+P')
+      expect(await started(page)).toEqual(['/fuhdev/'])
+    })
+  }
+
+  test('P opens the game', async ({ page }) => {
+    await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
+    await openLibrary(page)
+    await page.keyboard.press('4')
+    await expect(card(page, 'Wirt Dash')).toBeFocused()
+    await page.keyboard.press('p')
+    await expect(page).toHaveURL('https://kaushrajesh.com/wirt-dash/')
+  })
+
+  test('P held down starts the game once, and works again if that was stopped', async ({ page }) => {
+    await stopGames(page)
+    await openLibrary(page)
+    await page.keyboard.press('4')
+    await expect(card(page, 'Wirt Dash')).toBeFocused()
+    await page.keyboard.down('p')
+    await later(page)
+    await page.keyboard.down('p')
+    expect(await started(page)).toEqual(['/wirt-dash/'])
+    await page.keyboard.up('p')
+    await page.keyboard.press('p')
+    expect(await started(page)).toEqual(['/wirt-dash/', '/wirt-dash/'])
+  })
+
+  test('P does nothing for a locked game, away from a game or under a dialog, and Ctrl+P still prints', async ({ page }) => {
+    await stopGames(page)
+    const pressP = async () => {
+      await page.keyboard.press('p')
+      expect(await started(page)).toEqual([])
+    }
+    await openLibrary(page)
+    await page.keyboard.press('2')
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+    await pressP()
+    await page.keyboard.press('3')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    expect(await leavesAlone(page, 'p', 'ctrlKey')).toBe(true)
+    expect(await started(page)).toEqual([])
+    await page.keyboard.press('?')
+    await expect(page.getByRole('dialog', { name: 'Shortcuts' })).toBeVisible()
+    await pressP()
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'Fuh You Dev Tycoon')).toBeFocused()
+    for (const link of [page.getByRole('navigation').getByRole('link', { name: 'Library' }), strip(page).getByRole('link', { name: 'Open Saves' })]) {
+      await link.focus()
+      await pressP()
+      await expect(link).toBeFocused()
+    }
+
+    await page.goto(`${STORE}games/fuhdev/`, { waitUntil: 'networkidle' })
+    await page.getByRole('button', { name: /^View full screen/ }).focus()
+    await page.keyboard.press('Enter')
+    const box = page.getByRole('dialog', { name: 'Fuh You Dev Tycoon screenshots' })
+    await expect(box).toBeVisible()
+    await pressP()
+    await expect(box).toBeVisible()
+  })
+
+  test('the bar along the bottom offers P for a game that can be played, and the other hints stay put', async ({ page }) => {
+    await openLibrary(page)
+    const play = page.locator('.legend span').filter({ hasText: 'Play' })
+    const move = page.locator('.legend span').filter({ hasText: 'Move' })
+    await expect(play).toBeHidden()
+    const before = await move.boundingBox()
+    await page.keyboard.press('1')
+    await expect(play).toBeVisible()
+    expect(await move.boundingBox()).toEqual(before)
+    await line(page, 'NIGHTLINE 90').getByRole('link').focus()
+    await expect(play).toBeHidden()
+    await page.keyboard.press('2')
+    await expect(card(page, 'Cyberworlds')).toBeFocused()
+    await expect(play).toBeHidden()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('.playbar .play')).toBeFocused()
+    await expect(play).toBeHidden()
+    await page.goto(`${STORE}games/fuhdev/`)
+    await expect(play).toBeVisible()
+    await page.goto(`${STORE}saves/`)
+    await expect(move).toBeVisible()
+    await expect(play).toBeHidden()
   })
 
   test('a row on Saves opens to the right and is there to come back to', async ({ page }) => {
@@ -395,7 +634,7 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
@@ -559,7 +798,7 @@ test.describe('a controller', () => {
       await twoFrames(page)
     }
   }
-  const [A, B, MENU, DOWN, RIGHT] = [0, 1, 9, 13, 15]
+  const [A, B, X, MENU, DOWN, RIGHT] = [0, 1, 2, 9, 13, 15]
 
   test('is only listened to while it is connected', async ({ page }) => {
     const chunks: string[] = []
@@ -587,6 +826,49 @@ test.describe('a controller', () => {
     })
     await twoFrames(page)
     await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  })
+
+  test('a button still down when the player comes back to the page is not a press', async ({ page }) => {
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await press(page, RIGHT)
+    for (const [back, game] of [['pageshow', 'Cyberworlds'], ['visibilitychange', 'Fuh You Dev Tycoon']] as const) {
+      // Tests run with no page kept for Back, so this is only what a kept page hears on its return.
+      await page.evaluate(([back, a]) => {
+        ;(window as unknown as Pads).pads.pad.buttons[a]!.pressed = true
+        if (back === 'pageshow') dispatchEvent(new PageTransitionEvent(back, { persisted: true }))
+        else document.dispatchEvent(new Event(back))
+      }, [back, A] as const)
+      await twoFrames(page)
+      await page.evaluate((a) => void ((window as unknown as Pads).pads.pad.buttons[a]!.pressed = false), A)
+      await twoFrames(page)
+      // Still on the shelf, which has a next card to move to.
+      await press(page, RIGHT)
+      await expect(card(page, game)).toBeFocused()
+    }
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  })
+
+  test('X starts the game in focus once, however long it is held', async ({ page }) => {
+    await stopGames(page)
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    await press(page, RIGHT)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+    const hold = (pressed: boolean) =>
+      page.evaluate(([x, pressed]) => void ((window as unknown as Pads).pads.pad.buttons[x]!.pressed = pressed), [X, pressed] as const)
+    await hold(true)
+    await expect.poll(() => started(page)).toEqual(['/nightline-90/'])
+    await later(page)
+    await twoFrames(page)
+    expect(await started(page)).toEqual(['/nightline-90/'])
+    await hold(false)
+    await twoFrames(page)
+    await press(page, X)
+    expect(await started(page)).toEqual(['/nightline-90/', '/nightline-90/'])
   })
 
   test('goes from the shelf to a save and back out, with the ring showing', async ({ page }) => {

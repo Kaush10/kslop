@@ -36,6 +36,9 @@ const listeners = new Set<() => void>()
 /** Counts moves, so that a page which took a while to load does not replace one chosen since. */
 let moves = 0
 
+/** Whether Back is under way: the address moves before the screen does, and the browser scrolls the page to where it was. */
+export let leaving = false
+
 async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Promise<void> {
   const move = ++moves
   const loading = load(parse(to).view)
@@ -56,31 +59,56 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
     if (move !== moves) return
     update?.()
     route = parse(location)
-    flushSync(() => listeners.forEach((notify) => notify()))
+    // First, so that a page can bring something into view as it renders.
     if (update) scrollTo(0, 0)
+    flushSync(() => listeners.forEach((notify) => notify()))
+    leaving = false
   }
   if (!document.startViewTransition || reducedMotion.matches) return apply()
   // Moving on before one screen has faded in skips the rest of the fade, which the browser reports as a rejection.
   document.startViewTransition(apply).ready.catch(() => {})
 }
 
-/** How many screens deep this tab is, to know whether going back stays on the storefront. */
-const depth = () => (history.state as { depth: number } | null)?.depth ?? 0
+const entry = () => history.state as { depth: number; from?: [group: string, index: number] } | null
 
-export function navigate(path: string): void {
+/** How many screens deep this tab is, to know whether going back stays on the storefront. */
+const depth = () => entry()?.depth ?? 0
+
+/** Known by their place, as two can lead to the same page and one can lead somewhere else by the time the player is back. */
+const linksIn = (group: string) => [...document.querySelectorAll<HTMLElement>(`[aria-label="${group}"] a`)]
+
+/** The link that led on from this screen the last time it was left, if it is still here. */
+export function lastLink(): HTMLElement | undefined {
+  const from = entry()?.from
+  return from && linksIn(from[0])[from[1]]
+}
+
+export function navigate(path: string, link?: HTMLElement): void {
   if (path === location.pathname + location.hash) {
-    moves++
+    if (!leaving) moves++
     return
   }
-  void show(new URL(path, location.href), () => history.pushState({ depth: depth() + 1 }, '', path))
+  // The top bar has no name, so Back from a page opened there does not return to it.
+  const group = link?.closest('[data-group]')?.ariaLabel
+  const from = group && [group, linksIn(group).indexOf(link!)]
+  void show(new URL(path, location.href), () => {
+    history.replaceState({ depth: depth(), from }, '')
+    history.pushState({ depth: depth() + 1 }, '', path)
+  })
 }
 
 export function back(): void {
-  if (depth() > 0) history.back()
-  else navigate(paths.home)
+  if (leaving) return
+  if (depth() > 0) {
+    leaving = true
+    history.back()
+  } else navigate(paths.home)
 }
 
-addEventListener('popstate', () => void show(location))
+addEventListener('popstate', () => {
+  leaving = true
+  void show(location)
+})
 
 export const useRoute = () =>
   useSyncExternalStore(

@@ -10,6 +10,9 @@ export interface DeviceSave {
   progress: PlaySummary | null
   /** The account it belongs to, which may not be the one signed in. Null for a guest's. */
   owner: string | null
+  bytes: number
+  savedAt: number | null
+  schemaVersion: number
 }
 
 /** Which copy has moved on since the two last agreed. When both have, or they never did, they are `apart`. */
@@ -28,7 +31,7 @@ export const noteName = (game: Game) => (typeof game.saveKey === 'string' ? game
 type Memo<T> = { raw: string | null; value: T }
 const deviceCache = new Map<GameId, { raw: string | null; raws: (string | null)[] | null; noteRaw: string | null; device: DeviceSave | null }>()
 const parsedDevices = new WeakMap<DeviceSave, Record<string, unknown>>()
-const noteCache = new Map<string, Memo<SyncNote | null>>()
+const noteCache = new Map<GameId, Memo<SyncNote | null>>()
 const playCache = new Map<GameId, Memo<PlayStats | null>>()
 const launchCache = new Map<GameId, Memo<number>>()
 
@@ -45,8 +48,8 @@ function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (
 // A stored integer can still fall outside the range of a JavaScript Date (±8.64e15 ms).
 const localTime = (time: number) => (Math.abs(time) <= 8.64e15 ? Math.trunc(time) || 0 : 0)
 
-export const readCachedNote = (saveKey: string) => memo(noteCache, saveKey, readRaw(noteKey(saveKey)), (raw) => {
-  const note = parseNoteRaw(raw)
+export const readCachedNote = (game: Game) => memo(noteCache, game.id, readRaw(noteKey(noteName(game))), (raw) => {
+  const note = parseNoteRaw(raw, game.schemaVersion)
   if (note?.savedAt) note.savedAt = localTime(note.savedAt) || null
   return note
 })
@@ -60,8 +63,7 @@ export function hasDeviceSave(id: GameId): boolean {
 export function readDeviceSave(game: Game): DeviceSave | null {
   try {
     const key = game.saveKey
-    const noteId = noteName(game)
-    const noteRaw = readRaw(noteKey(noteId))
+    const noteRaw = readRaw(noteKey(noteName(game)))
     const cached = deviceCache.get(game.id)
     let raw: string | null = null
     let raws: (string | null)[] | null = null
@@ -89,7 +91,17 @@ export function readDeviceSave(game: Game): DeviceSave | null {
       if (used) record = out
     }
     const text = record ? JSON.stringify(record) : null
-    const device = text ? { text, progress: game.progress(record!), owner: readCachedNote(noteId)?.userId ?? null } : null
+    const note = readCachedNote(game)
+    const device = text
+      ? {
+          text,
+          progress: game.progress(record!),
+          owner: note?.userId ?? null,
+          bytes: bytesOf(text),
+          savedAt: note?.savedAt ?? null,
+          schemaVersion: note?.schemaVersion ?? game.schemaVersion,
+        }
+      : null
     if (device && record) parsedDevices.set(device, record)
     deviceCache.set(game.id, { raw, raws, noteRaw, device })
     return device
@@ -115,6 +127,8 @@ export interface Standing {
   status: string
   /** Where the save is in two words, for the activity strip. */
   sync: string
+  /** The copy those two words speak of, which is `device` itself when it is the one here. */
+  latest: Pick<DeviceSave, 'bytes' | 'savedAt' | 'schemaVersion'> | null
 }
 
 export type Standings = Record<GameId, Standing>
@@ -153,12 +167,16 @@ export function standing(game: Game, account: Account): Standing {
           : 'Saved on this device'
         : 'No save yet',
     sync,
+    latest: cloud && copies !== 'device' ? { ...cloud, savedAt: cloud.updatedAt } : device,
   }
 }
 
+/** For a line with room for one status. Two copies that have moved apart say how, instead of when. */
+export const inBrief = ({ light, status, sync, copies }: Standing) => ({ light, status: copies && copies !== 'synced' ? sync : status })
+
 /** Whether the save here is someone else's, or one the cloud has moved on from. */
 function isBehind(game: Game, { user }: Account, cloud: ListedSave): boolean {
-  const note = readCachedNote(noteName(game))
+  const note = readCachedNote(game)
   if (note?.userId && note.userId !== user!.id) return true
   // An import has no etag. It is what the player chose last, so it is not behind.
   return !!note?.etag && note.etag !== cloud.etag
@@ -203,7 +221,7 @@ const parseLaunch = (raw: string | null): number => {
 
 const readLaunch = (id: GameId) => memo(launchCache, id, readRaw(LAUNCH_KEYS[id]), parseLaunch)
 
-const dateFormat = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' })
+const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' })
 
 const unit = (n: number, name: string) => `${n} ${name}${n === 1 ? '' : 's'} ago`
 
@@ -218,3 +236,21 @@ export function ago(time: number, now = Date.now()): string {
   }
   return dateFormat.format(time)
 }
+
+const exactFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
+const exactCache = new Map<number, string>()
+
+export const exact = (time: number): string => {
+  let formatted = exactCache.get(time)
+  if (formatted !== undefined) return formatted
+  formatted = exactFormat.format(time)
+  if (exactCache.size >= 32) exactCache.clear()
+  exactCache.set(time, formatted)
+  return formatted
+}
+
+const encoder = new TextEncoder()
+const NON_ASCII = /[^\x00-\x7f]/
+export const bytesOf = (text: string) => (NON_ASCII.test(text) ? encoder.encode(text).length : text.length)
+
+export const size = (bytes: number) => (bytes < 1024 ? `${bytes} bytes` : `${Math.round(bytes / 102.4) / 10} KB`)

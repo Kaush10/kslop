@@ -2,7 +2,7 @@ import type { AnchorHTMLAttributes, CSSProperties, HTMLAttributes, ReactNode } f
 import { type Game, art } from './catalog'
 import { load } from './load'
 import { navigate, parse } from './router'
-import { noteLaunch, type Standing } from './standing'
+import { ago, exact, noteLaunch, type Standing } from './standing'
 
 const ICONS = {
   play: 'M6 3.6v12.8a.8.8 0 0 0 1.2.7l10.4-6.4a.8.8 0 0 0 0-1.4L7.2 2.9A.8.8 0 0 0 6 3.6Z',
@@ -35,7 +35,7 @@ export function Link({ to, onPointerDown, ...rest }: { to: string } & AnchorHTML
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        navigate(to)
+        navigate(to, event.currentTarget)
       }}
     />
   )
@@ -89,6 +89,13 @@ export const Light = ({ standing: { light, status } }: { standing: Pick<Standing
   <span className="light" data-light={light}>
     {status}
   </span>
+)
+
+/** How long ago something was, with the exact time for a mouse that rests on it. */
+export const When = ({ time }: { time: number }) => (
+  <time dateTime={new Date(time).toISOString()} title={exact(time)}>
+    {ago(time)}
+  </time>
 )
 
 export const Progress = ({ value }: { value: number }) => (

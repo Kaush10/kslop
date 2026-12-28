@@ -1,7 +1,7 @@
 import { type Game, GAMES } from './catalog'
 import { paths } from './router'
-import { ago, type Standings } from './standing'
-import { Icon, Light, Link, Play, theme } from './ui'
+import { exact, size, type Standings } from './standing'
+import { Icon, Light, Link, Play, theme, When } from './ui'
 
 /** The game played last, of those that can be played or, with `begun`, of those with progress saved. */
 export function lastPlayed(standings: Standings, begun = false): Game | undefined {
@@ -19,19 +19,33 @@ export function lastPlayed(standings: Standings, begun = false): Game | undefine
   return latest
 }
 
-/** When each game was last played and whether its save is up to date, with the way back into the latest. */
+/** When each game was last played and how its save stands, with the way to that save and back into the latest game. */
 export function Activity({ standings, onSaves }: { standings: Standings; onSaves?: boolean }) {
   const last = lastPlayed(standings)
   return (
     <section className="strip activity" data-group aria-label="Recent activity" style={last && theme(last)}>
       <ul>
         {GAMES.map((game) => {
-          const { lastPlayedAt, light, sync } = standings[game.id]
+          const { device, lastPlayedAt, latest, light, sync } = standings[game.id]
           return (
             <li key={game.id} aria-current={game === last || undefined}>
-              <strong>{game.name}</strong>
-              <Light standing={{ light, status: sync }} />
-              <span>{lastPlayedAt ? `Played ${ago(lastPlayedAt)}` : 'Not played yet'}</span>
+              {/* The cards above already go to the games, and the slots below already open the saves. */}
+              <Link to={latest && !onSaves ? paths.saveOf(game) : paths.game(game)}>
+                <strong>{game.name}</strong>
+                <span>
+                  {lastPlayedAt ? (
+                    <>
+                      Played <When time={lastPlayedAt} />
+                    </>
+                  ) : (
+                    'Not played yet'
+                  )}
+                </span>
+                <span title={latest?.savedAt ? `Saved ${latest === device ? 'on this device' : 'to the cloud'} ${exact(latest.savedAt)}` : undefined}>
+                  <Light standing={{ light, status: sync }} />
+                  <small>{latest ? `${size(latest.bytes)}, version ${latest.schemaVersion}` : 'See the game'}</small>
+                </span>
+              </Link>
             </li>
           )
         })}
@@ -48,7 +62,7 @@ export function Activity({ standings, onSaves }: { standings: Standings; onSaves
           </button>
         )}
         {!onSaves && (
-          <Link className="key" to={last ? paths.saveOf(last) : paths.saves}>
+          <Link className="key" to={last ? paths.saveOf(last) : paths.saves} data-entry={!last || undefined}>
             Open Saves
           </Link>
         )}

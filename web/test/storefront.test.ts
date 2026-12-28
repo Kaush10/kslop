@@ -8,8 +8,7 @@ import { changes } from '../src/Diff'
 import { frameAfter } from '../src/Lightbox'
 import { distance } from '../src/nav'
 import { noteKey } from 'kslop/storage'
-import { ago, readDeviceSave, standing } from '../src/standing'
-import { size } from '../src/sync'
+import { ago, readDeviceSave, size, standing } from '../src/standing'
 
 const progress = (id: GameId, save: Record<string, unknown>) => GAMES.find((game) => game.id === id)!.progress(save)
 
@@ -106,7 +105,7 @@ it('only says synced while the device save matches the cloud hash', async () => 
 describe('what each game shares with the cloud', () => {
   const uploads = (id: GameId, save: Record<string, unknown>) => {
     const text = JSON.stringify(save)
-    return cloudText(GAMES.find((game) => game.id === id)!, { text, progress: null, owner: null })
+    return cloudText(GAMES.find((game) => game.id === id)!, { text, progress: null, owner: null, bytes: text.length, savedAt: null, schemaVersion: 1 })
   }
 
   it('leaves NIGHTLINE 90 settings and the ghost of the best run behind', () => {
@@ -142,17 +141,25 @@ describe('what each game shares with the cloud', () => {
       const first = readDeviceSave(nl)!
       expect(first.progress).toEqual({ label: '2 of 48 stars', progress: 2 / 48 })
       expect(first.owner).toBeNull()
+      // With no note to go by, the version is the one the game writes today.
+      expect(first).toMatchObject({ bytes: 56, savedAt: null, schemaVersion: 2 })
       expect(readDeviceSave(nl)).toBe(first)
 
-      store.set(noteKey('nightline90'), JSON.stringify({ userId: 'alice', schemaVersion: 2 }))
+      store.set(noteKey('nightline90'), JSON.stringify({ userId: 'alice', schemaVersion: 1, savedAt: 1_700_000_000_000 }))
       const owned = readDeviceSave(nl)!
       expect(owned.owner).toBe('alice')
+      expect(owned).toMatchObject({ bytes: 56, savedAt: 1_700_000_000_000, schemaVersion: 1 })
       expect(cloudText(nl, owned)).toBe('{"version":2,"career":{"stars":{"hub-0":2}}}')
 
       store.set('nightline90', JSON.stringify({ version: 2, quality: 1, career: { stars: { 'hub-0': 4 } } }))
       const updated = readDeviceSave(nl)!
       expect(updated.progress).toEqual({ label: '4 of 48 stars', progress: 4 / 48 })
       expect(cloudText(nl, updated)).toBe('{"version":2,"career":{"stars":{"hub-0":4}}}')
+
+      // A note that lost its version, on a save with a letter that takes two bytes.
+      store.set(noteKey('nightline90'), JSON.stringify({ userId: 'alice' }))
+      store.set('nightline90', '{"car":"é"}')
+      expect(readDeviceSave(nl)).toMatchObject({ bytes: 12, savedAt: null, schemaVersion: 2 })
 
       const fuh = GAMES.find((game) => game.id === 'fuhdev')!
       store.set('fuhdev.ride.v1', JSON.stringify({ route: 2 }))
@@ -171,18 +178,34 @@ describe('which copy of a save is newer', () => {
   const [older, here, there] = ['{"level":1}', '{"level":2}', '{"level":3}'] as const
   const tag = (text: string) => etagOf(1, text)
 
-  /** The two words the strip shows, given the text here, the text in the cloud and what the SDK last noted. */
-  async function words(local: string, remote: string, note: object | null) {
+  /** Where the game stands, given the text here, the text in the cloud and what the SDK last noted. */
+  async function stand(local: string | null, remote: string | null, note: object | null) {
     const stored: Record<string, string | null> = { 'cyberworlds.journey': local, [noteKey('cyberworlds.journey')]: note && JSON.stringify({ schemaVersion: 1, ...note }) }
     vi.stubGlobal('localStorage', { getItem: (key: string) => stored[key] ?? null })
     try {
-      const save = { schemaVersion: 1, bytes: remote.length, updatedAt: Date.now(), etag: await tag(remote) }
+      const save = remote === null ? null : { schemaVersion: 1, bytes: remote.length, updatedAt: 1_800_000_000_000, etag: await tag(remote) }
       const record = await checkSave({ gameId: game.id, save, stats: null }, 'me')
-      return standing(game, { status: 'signed-in', user: { id: 'me', name: '', email: '', avatarUrl: null }, games: { cyberworlds: record } }).sync
+      return standing(game, { status: 'signed-in', user: { id: 'me', name: '', email: '', avatarUrl: null }, games: { cyberworlds: record } })
     } finally {
       vi.unstubAllGlobals()
     }
   }
+  /** The two words the strip shows. */
+  const words = async (...given: Parameters<typeof stand>) => (await stand(...given)).sync
+
+  it('is the copy whose size, version and time are shown', async () => {
+    const note = { userId: 'me', etag: await tag(older), schemaVersion: 4, savedAt: 1_700_000_000_000 }
+    const cloud = { bytes: 11, schemaVersion: 1, savedAt: 1_800_000_000_000 }
+    const longer = '{"level":10}'
+    const device = { bytes: 12, schemaVersion: 4, savedAt: 1_700_000_000_000 }
+    expect(await stand(older, older, { ...note, schemaVersion: 1 })).toMatchObject({ sync: 'Synced', latest: cloud })
+    expect(await stand(longer, older, note)).toMatchObject({ sync: 'Local newer', latest: device })
+    expect(await stand(older, there, { ...note, schemaVersion: 1 })).toMatchObject({ sync: 'Cloud newer', latest: cloud })
+    expect(await stand(null, there, null)).toMatchObject({ sync: 'In cloud', latest: cloud })
+    expect(await stand(longer, null, note)).toMatchObject({ sync: 'Local only', latest: device })
+    expect(await stand(longer, null, null)).toMatchObject({ sync: 'Local only', latest: { bytes: 12, schemaVersion: 1, savedAt: null } })
+    expect(await stand(null, null, null)).toMatchObject({ sync: 'No save yet', latest: null })
+  })
 
   it('is the one that changed since the two last agreed', async () => {
     const note = { userId: 'me', etag: await tag(older) }

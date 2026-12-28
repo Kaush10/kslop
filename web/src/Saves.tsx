@@ -6,22 +6,30 @@ import { type Account, refresh } from './account'
 import { Activity } from './Activity'
 import type { Bundle, BundlePanel } from './BundlePanel'
 import { type Game, GAMES, art } from './catalog'
-import { bytesOf, cloudText } from './check'
+import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
-import { ActionIcon, exact, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
+import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { focusOn, usingKeyboard } from './focus'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
-import { ago, noteName, readCachedNote, type Standing, type Standings } from './standing'
-import { type Backup, importBackups, readBackup, restoreCloud, size, unchanged, uploadBody, uploadDevice } from './sync'
-import { Light, theme } from './ui'
+import { leaving } from './router'
+import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
+import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
+import { Light, theme, When } from './ui'
 
 export function Saves({ first, account, standings }: { first: Game | undefined; account: Account; standings: Standings }) {
   const [open, setOpen] = useState(() => first ?? savedGames(standings)[0] ?? GAMES[0]!)
+  const [named, setNamed] = useState(first)
+  // Going back can name another game while this page is up.
+  if (first !== named) {
+    setNamed(first)
+    if (first) setOpen(first)
+  }
   const list = useRef<HTMLUListElement>(null)
   const [preview, setPreview] = useState<ReactNode>()
 
   useLayoutEffect(() => {
-    if (first) setOpen(first)
+    // The link was to this save, which can be well below the top of the page.
+    if (first && !leaving) list.current!.querySelector('.inspector')!.scrollIntoView({ block: 'nearest' })
   }, [first])
 
   useEffect(() => {
@@ -54,7 +62,7 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
             >
               <img src={art(game.id, 'card')} width={720} height={405} alt="" decoding="async" />
               <strong>{game.name}</strong>
-              <Light standing={standings[game.id]} />
+              <Light standing={inBrief(standings[game.id])} />
             </button>
             {game === open && <Inspector key={account.user?.id} game={game} account={account} standings={standings} />}
           </li>
@@ -269,8 +277,8 @@ function DeleteAccount({ user }: { user: User }) {
   )
 }
 
-/** For a box these keys scroll. */
-const scrolls = (event: KeyboardEvent) => /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
+/** For a box these keys scroll. A controller's arrows cannot scroll it, so they move on. */
+const scrolls = (event: KeyboardEvent) => event.isTrusted && /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
 
 /** 16 blocks, like a memory card. */
 const Meter = ({ bytes }: { bytes: number }) => (
@@ -391,7 +399,7 @@ const longer = (ms: number) => {
 function Comparison({ game, standing: { cloud, device }, children }: { game: Game; standing: Standing; children: ReactNode }) {
   const text = cloudText(game, device!)!
   const { etag, bytes, updatedAt, progress } = cloud!
-  const savedAt = readCachedNote(noteName(game))?.savedAt
+  const { savedAt } = device!
   const here = bytesOf(text)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ReactNode>()
@@ -617,15 +625,23 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
         <button type="button" role="tab" aria-selected={side === 'cloud'} {...stop(side === 'cloud')} onClick={() => setPicked('cloud')}>
           <span>Cloud</span>
-          <strong>{cloud ? `Saved ${ago(cloud.updatedAt)}` : 'No save'}</strong>
+          <strong>
+            {cloud ? (
+              <>
+                Saved <When time={cloud.updatedAt} />
+              </>
+            ) : (
+              'No save'
+            )}
+          </strong>
           <Meter bytes={cloud?.bytes ?? 0} />
           <small>{cloud ? `${size(cloud.bytes)} of ${size(MAX_SAVE_BYTES)}, version ${cloud.schemaVersion}` : 'Empty'}</small>
         </button>
         <button type="button" role="tab" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
           <span>This device</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
-          <Meter bytes={device ? bytesOf(device.text) : 0} />
-          <small>{device ? size(bytesOf(device.text)) : 'Empty'}</small>
+          <Meter bytes={device?.bytes ?? 0} />
+          <small>{device ? `${size(device.bytes)}, version ${device.schemaVersion}` : 'Empty'}</small>
         </button>
       </div>
       <pre

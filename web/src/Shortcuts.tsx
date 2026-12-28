@@ -5,6 +5,7 @@ const SHORTCUTS: [does: string, keyboard: string[], gamepad: string[]][] = [
   ['Move', ['←', '→', '↑', '↓'], ['D-pad', 'Left stick']],
   ['First or last in a row', ['Home', 'End'], []],
   ['Switch game in Library', ['1', '2', '3', '4'], ['LB', 'RB']],
+  ['Play the game in focus', ['P'], ['X']],
   ['Open or choose', ['Enter'], ['A']],
   ['Go back or close', ['Esc'], ['B']],
   ['Show shortcuts', ['?'], ['Menu']],

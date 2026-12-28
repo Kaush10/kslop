@@ -382,7 +382,8 @@ kbd {
 
 @media (hover: hover) {
   .topbar nav a:hover,
-  .me:hover {
+  .me:hover,
+  .activity li a:hover {
     background: #ffffff14;
     color: #fff;
   }
@@ -456,7 +457,7 @@ kbd {
 .home .stage {
   z-index: -1;
   /* The art ends above the activity strip, so that the shelf does not climb over what is in it. */
-  bottom: 110px;
+  bottom: 131px;
 }
 
 .home .stage::after {
@@ -901,6 +902,8 @@ kbd {
 
 .inspector {
   grid-area: 1 / 2 / -1 / 3;
+  /* Below 1024px its slot is right above it, and stays in view with it. */
+  scroll-margin-top: 100px;
   display: grid;
   align-content: start;
   gap: 16px;
@@ -1040,7 +1043,7 @@ kbd {
   margin: 0 var(--gutter) 22px;
 }
 
-/* Three short lines a game, whatever they say, so nothing moves when the account arrives. */
+/* Four short lines a game, whatever they say, so nothing moves when the account arrives. */
 .activity ul {
   flex: 1 1 620px;
   display: grid;
@@ -1049,10 +1052,22 @@ kbd {
 }
 
 .activity li {
-  display: grid;
   color: var(--ash);
   font-size: 14px;
   white-space: nowrap;
+}
+
+/* Room around the words for the fill and the ring, which stop short of the next game's. */
+.activity li a {
+  display: grid;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+}
+
+.activity small {
+  display: block;
+  font-size: inherit;
 }
 
 .activity strong {
@@ -1303,6 +1318,11 @@ kbd {
 
   .legend button:hover {
     color: var(--bone);
+  }
+
+  /* P needs a game to play: the one this page is about, or the one in focus. */
+  :root:not(:has(.game a.play, .card:focus-within a.play, .hero:focus-within a.play)) .quick {
+    display: none;
   }
 }
 
