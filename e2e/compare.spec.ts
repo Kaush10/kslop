@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, keep, newName, postStats, putSave, shifted, signIn, STORE, test, watchShifts } from './player'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, getSave, hold, keep, newName, postStats, putSave, shifted, signIn, STORE, test, watchShifts } from './player'
 
 const HOUR = 3_600_000
 const night = (stars: Record<string, number>, rest: object = {}) => ({ version: 1, career: { credits: 10, stars }, ...rest })
@@ -300,7 +300,49 @@ test('Export save on a game’s page says under the keys how it went, and nothin
   }
 })
 
-test('Export save says it took this device’s copy when that is the only one', async ({ page }) => {
+test('the Export save error stays visible when the account also goes offline', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await page.goto(`${STORE}games/cyberworlds/`)
+  const exporter = button(page, 'Export save')
+  await expect(exporter).toBeEnabled()
+  await page.route(`${API}/**`, (route) => route.abort('internetdisconnected'))
+  await exporter.click()
+  await expect(page.locator('.me')).toHaveText('Offline')
+  await expect(page.locator('.playbar [role=status]')).toHaveText('Could not export. Check your connection.')
+})
+
+test('only the current game downloads once while Export save waits for the cloud', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await putSave(page, 'fuhdev', { 'fuhdev.ride.v1': { route: 5 } })
+  await page.goto(`${STORE}games/cyberworlds/`)
+  const downloads: string[] = []
+  page.on('download', (file) => downloads.push(file.suggestedFilename()))
+  const exporter = button(page, 'Export save')
+  const start = async (id: string) => {
+    const url = `${API}/api/saves/${id}`
+    const release = await hold(page, url)
+    const asked = page.waitForRequest(url)
+    await exporter.click()
+    await asked
+    return release
+  }
+  const first = await start('cyberworlds')
+  await page.locator('.siblings [rel=next]').click()
+  await expect(page).toHaveURL(`${STORE}games/fuhdev/`)
+  const second = await start('fuhdev')
+  await exporter.press('Enter')
+  const finished = page.waitForEvent('requestfinished', (request) => request.url().endsWith('/api/saves/cyberworlds'))
+  first()
+  await finished
+  second()
+  await expect(page.locator('.playbar [role=status]')).toHaveText('Exported Fuh You Dev Tycoon (cloud).')
+  await expect.poll(() => downloads).toEqual(['fuhdev-cloud-save.json'])
+  await expect(exporter).toBeFocused()
+})
+
+test('Export save says it took this device’s copy when that is the only one', async ({ page, context }) => {
   await page.goto(STORE)
   await keep(page, { 'cyberworlds.journey': { zenith: { awakened: true } } })
   await page.goto(`${STORE}games/cyberworlds/`)
@@ -308,6 +350,12 @@ test('Export save says it took this device’s copy when that is the only one', 
   await page.getByRole('button', { name: 'Export save' }).click()
   expect((await exporting).suggestedFilename()).toBe('cyberworlds-device-save.json')
   await expect(page.locator('.playbar').getByRole('status')).toHaveText('Exported Cyberworlds (device).')
+
+  const other = await context.newPage()
+  await other.goto(STORE)
+  await other.evaluate(() => localStorage.removeItem('cyberworlds.journey'))
+  await expect(page.getByRole('button', { name: 'Export save' })).toBeDisabled()
+  await expect(page.locator('.playbar').getByRole('status')).toBeEmpty()
 })
 
 test('an open comparison follows edits and sync notes from another tab', async ({ page, context }) => {

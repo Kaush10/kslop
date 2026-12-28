@@ -1,7 +1,7 @@
 import { etagOf, type GameId, type GameRecord } from 'kslop/contract'
 import { GAMES_BY_ID } from './catalog'
 import { cloudText } from './check'
-import { bytesOf, type Checked, type Copies, readCachedNote, readDeviceSave } from './standing'
+import { bytesOf, type Checked, type Copies, readDeviceSave } from './standing'
 
 const etagCache = new Map<GameId, { version: number; text: string; bytes: number; etag: string }>()
 
@@ -27,7 +27,7 @@ export async function checkSave(record: GameRecord, userId: string): Promise<Gam
   if (!text) return record
   const textBytes = cachedBytes(game.id, text)
   const compare = async (): Promise<Copies> => {
-    const note = readCachedNote(game)
+    const { note } = device
     const version = note?.schemaVersion ?? save.schemaVersion
     const tag = () => cachedEtag(game.id, version, text, textBytes)
     if (version === save.schemaVersion && textBytes === save.bytes && (await tag()) === save.etag) return 'synced'

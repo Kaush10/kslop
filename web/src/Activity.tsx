@@ -7,8 +7,7 @@ import { Icon, Light, Link, Play, theme, When } from './ui'
 export function lastPlayed(standings: Standings, begun = false): Game | undefined {
   let latest: Game | undefined
   let latestAt = 0
-  for (let i = 0; i < GAMES.length; i++) {
-    const game = GAMES[i]!
+  for (const game of GAMES) {
     const { lastPlayedAt: at, progress } = standings[game.id]
     if (begun ? !progress : game.locked) continue
     if (at !== null && at > latestAt) {

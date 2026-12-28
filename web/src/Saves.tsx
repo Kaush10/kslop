@@ -7,7 +7,7 @@ import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
 import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
-import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
+import { ActionIcon, preferred, readSave, savedGames, type Side, useExport, useExportAll } from './export'
 import { focusOn, shortcut, usingKeyboard } from './focus'
 import { against, FOREVER, Incoming, type Question, summary, versionOf } from './import-ui'
 import google from './logos/google.svg'
@@ -112,23 +112,21 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
   })
   const games = savedGames(standings)
 
-  async function download() {
-    try {
-      await exportAll(standings)
+  const download = useExportAll(standings, (ok) => {
+    if (ok) {
       const copies = games.map((game) => `${game.name} (${preferred(standings[game.id])})`)
       setNotice({ text: `Exported ${copies.join(', ')}.` })
-    } catch {
+    } else {
       setNotice({ text: 'Could not read every save, so nothing was exported. Try again.', failed: true })
-      await refresh()
     }
-  }
+  })
 
   return (
     <>
       <header data-group>
         <h1>Saves</h1>
         <div className="keys">
-          <button className="key" type="button" data-resume="export-all" disabled={!games.length} onClick={() => void download()}>
+          <button className="key" type="button" data-resume="export-all" disabled={!games.length} onClick={download}>
             <ActionIcon name="export" />
             Export all saves
           </button>
@@ -497,6 +495,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   }
 
   const save = side === 'cloud' ? cloud : device
+  const { exportSave } = useExport(game, standing, side)
   const elsewhere = user && device?.owner && device.owner !== user.id
 
   useEffect(() => {
@@ -693,7 +692,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
       )}
       <Note notice={notice} />
       <div className="keys">
-        <button className="key" type="button" data-resume={`export-${side}`} disabled={!save} onClick={() => void exportSave(game, standing, side)}>
+        <button className="key" type="button" data-resume={`export-${side}`} disabled={!save} onClick={exportSave}>
           <ActionIcon name="export" />
           Export JSON
         </button>

@@ -1,9 +1,8 @@
-import type { GameId } from 'kslop/contract'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Activity } from './Activity'
 import { type Game, GAMES, art } from './catalog'
-import { focusOn, shortcut } from './focus'
+import { discardKeys, focusOn, shortcut } from './focus'
 import { paths } from './router'
 import { ago, inBrief, type Standing, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
@@ -23,19 +22,20 @@ interface Props {
 }
 
 export function Home({ game, onSelect, standings }: Props) {
-  const [mounted, setMounted] = useState<GameId[]>(() => [game.id])
+  const [mounted, setMounted] = useState([game])
   // The art of a game stays, for the next to fade in over.
-  if (!mounted.includes(game.id)) setMounted([...mounted, game.id])
+  if (!mounted.includes(game)) setMounted([...mounted, game])
   const hero = useRef<HTMLElement>(null)
   const touch = useRef({ x: 0, y: 0 })
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
   const cancelHover = () => clearTimeout(resting.current)
   useEffect(() => cancelHover, [])
 
-  const preload = (other: Game) => setMounted((seen) => (seen.includes(other.id) ? seen : [...seen, other.id]))
+  const preload = (other: Game) => setMounted((seen) => (seen.includes(other) ? seen : [...seen, other]))
   /** A locked game has a different key in place of PLAY, so the focus is handed from one to the other. */
   const turn = (other: Game) => {
     cancelHover()
+    discardKeys()
     const from = document.activeElement
     flushSync(() => onSelect(other))
     if (!from?.isConnected) focusOn(hero.current!.querySelector<HTMLElement>('[data-entry]'))
@@ -46,8 +46,8 @@ export function Home({ game, onSelect, standings }: Props) {
   return (
     <main className="home" style={theme(game)} onFocusCapture={cancelHover}>
       <div className="stage">
-        {GAMES.filter((other) => mounted.includes(other.id)).map((other) => (
-          <Hero key={other.id} game={other} className={other === game ? 'on' : ''} />
+        {mounted.map((other) => (
+          <Hero key={other.id} game={other} active={other === game} />
         ))}
       </div>
 

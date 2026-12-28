@@ -29,12 +29,13 @@ test('the Library is up before the other pages are fetched, and opening one then
 test('a page still on its way leaves the last one up, then takes the focus', async ({ page, isMobile }) => {
   test.skip(isMobile, 'needs a keyboard')
   const release = await hold(page, PAGE_FILES)
+  const requested = page.waitForRequest(/assets\/Saves-/)
   await page.goto(STORE)
   const library = page.getByRole('list', { name: 'Library' })
   await expect(library).toBeVisible()
   await nav(page, 'Saves').focus()
   await page.keyboard.press('Enter')
-  await page.waitForTimeout(200)
+  await requested
   await expect(library).toBeVisible()
   await expect(page).toHaveURL(STORE)
 

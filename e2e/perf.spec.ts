@@ -23,7 +23,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   const gameJs = files.find((name) => /^GameView-.*\.js$/.test(name))
   const supportJs = files.find((name) => /^Support-.*\.js$/.test(name))
   const navJs = files.find((name) => /^nav-.*\.js$/.test(name))
-  const entryCss = files.find((name) => /^index-.*\.css$/.test(name))
+  const sheets = files.filter((name) => name.endsWith('.css'))
 
   expect(entryJs).toBeTruthy()
   expect(previewJs).toBeTruthy()
@@ -35,12 +35,13 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
   expect(gameJs).toBeTruthy()
   expect(supportJs).toBeTruthy()
   expect(navJs).toBeTruthy()
-  expect(entryCss).toBeTruthy()
+  expect(sheets).toHaveLength(1)
 
   const entryJsBuf = readFileSync(join(assetsDir, entryJs!))
-  const entryCssBuf = readFileSync(join(assetsDir, entryCss!))
+  const entryCssBuf = readFileSync(join(assetsDir, sheets[0]!))
   expect(entryJsBuf.length).toBeLessThanOrEqual(230 * 1024)
   expect(gzipSync(entryJsBuf, { level: 9 }).length).toBeLessThanOrEqual(72 * 1024)
+  expect(gzipSync(readFileSync(join(assetsDir, gameJs!)), { level: 9 }).length).toBeLessThanOrEqual(6 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, savesJs!)), { level: 9 }).length).toBeLessThanOrEqual(8 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, diffJs!)), { level: 9 }).length).toBeLessThanOrEqual(2 * 1024)
   expect(gzipSync(readFileSync(join(assetsDir, shortcutsJs!)), { level: 9 }).length).toBeLessThanOrEqual(1.5 * 1024)
@@ -57,6 +58,7 @@ test('production bundle, lazy chunk split, and hero preloads stay within budget'
     expect(html).not.toContain(lightboxJs!)
   }
   const page = (path: string) => readFileSync(join(process.cwd(), 'web/dist-e2e', path, 'index.html'), 'utf8')
+  expect(page('')).toContain(`href="/kslop/assets/${sheets[0]}"`)
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${savesJs}"`)
   expect(page('saves')).toContain(`rel="modulepreload" crossorigin href="/kslop/assets/${previewJs}"`)
   expect(page('saves')).not.toContain(bundleJs!)
