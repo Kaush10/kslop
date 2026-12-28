@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
-import { ActionIcon, exportSave, preferred } from './export'
+import { ActionIcon, useExport } from './export'
 import { gamepads, usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './game.css?inline'
@@ -16,20 +16,14 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
   // The longer wording says it all, unless the two copies have moved apart.
   const settled = status.startsWith(sync)
   const { about, controls } = DETAILS[game.id]
-  const [exported, setExported] = useState<{ text: string; failed: boolean }>()
-
-  async function save() {
-    setExported(undefined)
-    const done = await exportSave(game, standing)
-    setExported({ text: done ? `Exported ${game.name} (${preferred(standing)}).` : 'Could not export. Check your connection.', failed: !done })
-  }
+  const { exportSave, exported } = useExport(game, standing)
 
   return (
     <main className="game" style={theme(game)}>
       <style>{styles}</style>
       <header className="banner">
         <div className="stage">
-          <Hero game={game} className="on" />
+          <Hero game={game} active />
         </div>
         <h1>
           <Logo game={game} />
@@ -71,7 +65,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
           </div>
         </dl>
         <div className="keys">
-          <button className="key" type="button" disabled={!cloud && !device} onClick={() => void save()}>
+          <button className="key" type="button" disabled={!cloud && !device} onClick={exportSave}>
             <ActionIcon name="export" />
             Export save
           </button>
@@ -84,8 +78,8 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
               Manage save
             </button>
           )}
-          <p className={exported?.failed ? 'notice' : 'done'} role="status">
-            {exported?.text}
+          <p className={exported === false ? 'notice' : 'done'} role="status">
+            {exported !== undefined && (exported ? `Exported ${game.name} (${exported}).` : 'Could not export. Check your connection.')}
           </p>
         </div>
       </section>
@@ -139,7 +133,12 @@ function Showcase({ game }: { game: Game }) {
 
   // A second click can blur the button in Safari. Reuse the same download even if focus left and came back.
   const pending = useRef<'open' | 'cancelled'>(undefined)
-  const pressed = useRef({ x: 0, y: 0 })
+  const pressed = useRef<PointerEvent>(undefined)
+  const release = () => { pressed.current = undefined }
+  const near = ({ clientX, clientY }: MouseEvent) => {
+    const start = pressed.current
+    return start && Math.hypot(clientX - start.clientX, clientY - start.clientY) <= DRAG
+  }
   const { frame, show, jump, onScroll } = useStrip(reel, at, setAt)
 
   const picture = (index: number, alt: string, full = false) => (
@@ -184,20 +183,26 @@ function Showcase({ game }: { game: Game }) {
           ref={trigger}
           aria-haspopup="dialog"
           aria-label={`View full screen: ${shots[at]}`}
-          onPointerDown={({ clientX, clientY }) => {
-            pressed.current = { x: clientX, y: clientY }
+          onPointerDown={({ nativeEvent }) => {
+            pressed.current = nativeEvent.isPrimary ? nativeEvent : undefined
           }}
-          onClick={({ detail, clientX, clientY }) => {
-            // A click from a key counts no presses, and happens nowhere.
-            if (!detail || Math.hypot(clientX - pressed.current.x, clientY - pressed.current.y) <= DRAG) void enlarge()
+          onPointerMove={({ nativeEvent }) => {
+            if (pressed.current && !near(nativeEvent)) release()
+          }}
+          onPointerCancel={release}
+          onPointerLeave={({ buttons, pointerType }) => {
+            // A finger leaves on release, before its click.
+            if (buttons || pointerType === 'mouse') release()
+          }}
+          onClick={({ detail, nativeEvent }) => {
+            if (!detail || near(nativeEvent)) void enlarge()
+            release()
           }}
           onBlur={() => {
             if (pending.current) pending.current = 'cancelled'
           }}
         >
-          <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-            <path d="M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5" />
-          </svg>
+          <ActionIcon name="enlarge" />
         </button>
         <ul>{pictures(false)}</ul>
       </div>
@@ -281,7 +286,7 @@ function Controls({ controls }: { controls: Control[] }) {
   }
 
   return (
-    <section className="controls" data-device={device}>
+    <section className="controls">
       <h2>Controls</h2>
       <div className="segments" data-group role="group" aria-label="Show controls for">
         {DEVICES.map((name) => (
@@ -295,7 +300,7 @@ function Controls({ controls }: { controls: Control[] }) {
           <tr>
             <th scope="col">Action</th>
             {DEVICES.map((name) => (
-              <th key={name} scope="col" data-for={name}>
+              <th key={name} scope="col">
                 {name}
               </th>
             ))}
@@ -306,7 +311,7 @@ function Controls({ controls }: { controls: Control[] }) {
             <tr key={control.does}>
               <th scope="row">{control.does}</th>
               {DEVICES.map((name) => (
-                <td key={name} data-for={name}>
+                <td key={name} data-current={name === device || undefined}>
                   {cell(control[name])}
                 </td>
               ))}

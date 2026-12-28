@@ -110,6 +110,33 @@ it('leads from each game to the ones either side of it, round both ends', async 
   ])
 })
 
+it('keeps the screenshot counter in tabular figures', async () => {
+  await open()
+  expect(getComputedStyle(document.querySelector('.caption small')!).fontVariantNumeric).toBe('tabular-nums')
+})
+
+it('keeps the minimum target size for the screenshot numbers on phones', async () => {
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync((await import('../src/lightbox.css?inline')).default)
+  const rules = [...sheet.cssRules].flatMap((rule) => rule instanceof CSSMediaRule ? [...rule.cssRules] : [])
+  const numbers = rules.find((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule && rule.selectorText === '.lightbox .pips button')
+  expect(parseFloat(numbers!.style.minWidth)).toBeGreaterThanOrEqual(24)
+})
+
+it.each(['pointermove', 'pointercancel', 'pointerout'])('ignores a click back at the start of a drag after %s', async (type) => {
+  await open()
+  const trigger = document.querySelector('.enlarge')!
+  const send = (event: string, x: number) => trigger.dispatchEvent(new PointerEvent(event, {
+    bubbles: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', clientX: x, buttons: 1, detail: 1,
+  }))
+  act(() => {
+    send('pointerdown', 80)
+    send(type, 140)
+    send('click', 80)
+  })
+  expect(document.activeElement).not.toBe(trigger)
+})
+
 describe('Export save', () => {
   const downloads: string[] = []
   const { createObjectURL, revokeObjectURL } = URL
@@ -136,19 +163,80 @@ describe('Export save', () => {
     expect(status()).toBe('Exported NIGHTLINE\u00a090 (device).')
   })
 
-  it('says so when the cloud save cannot be fetched, and downloads nothing', async () => {
+  async function openCloud(read: () => Promise<Response>) {
     const save = { schemaVersion: 2, updatedAt: Date.now(), etag: 'abc', bytes: 20 }
     const session = { authenticated: true, user: { id: 'u1', name: 'Ada', email: 'ada@example.com', avatarUrl: null }, games: [{ gameId: 'nightline-90', save, stats: null }] }
-    vi.stubGlobal('fetch', async (url: string) => {
-      if (url.endsWith('/auth/session?include=saves')) return Response.json(session)
-      throw new TypeError('Failed to fetch')
-    })
+    vi.stubGlobal('fetch', async (url: string) => url.endsWith('/auth/session?include=saves') ? Response.json(session) : read())
     const [{ refresh, getAccount }, fresh] = await Promise.all([import('../src/account'), import('../src/standing')])
     await refresh()
     await open(0, fresh.allStandings(getAccount())['nightline-90'])
+  }
+
+  it('says so when the cloud save cannot be fetched, and downloads nothing', async () => {
+    await openCloud(async () => { throw new TypeError('Failed to fetch') })
     await exportSave()
     expect(downloads).toEqual([])
     expect(status()).toBe('Could not export. Check your connection.')
+  })
+
+  it('keeps the export error when the session check also goes offline', async () => {
+    await openCloud(async () => { throw new TypeError('Offline') })
+    vi.stubGlobal('fetch', async () => { throw new TypeError('Offline') })
+    await exportSave()
+    const { getAccount } = await import('../src/account')
+    expect(getAccount().status).toBe('offline')
+    await open(0, allStandings(getAccount())['nightline-90'])
+    expect(status()).toBe('Could not export. Check your connection.')
+  })
+
+  it('downloads one bundle for overlapping presses of Export all saves', async () => {
+    let release!: (response: Response) => void
+    await openCloud(() => new Promise((resolve) => { release = resolve }))
+    const { Saves } = await import('../src/Saves')
+    const { getAccount } = await import('../src/account')
+    const account = getAccount()
+    await act(async () => root.render(<Saves first={undefined} account={account} standings={allStandings(account)} />))
+    const button = document.querySelector<HTMLButtonElement>('[data-resume=export-all]')!
+    act(() => {
+      button.click()
+      button.click()
+    })
+    await act(async () => release(Response.json({ etag: 'abc', payload: { career: {} } })))
+    expect(downloads).toHaveLength(1)
+  })
+
+  it('downloads a pending save once and lets a later press export again', async () => {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await openCloud(async () => {
+      await held
+      return Response.json({ etag: 'abc', payload: { career: {} } })
+    })
+    await exportSave()
+    await exportSave()
+    await act(async () => release())
+    expect(downloads).toEqual(['nightline-90-cloud-save.json'])
+    await exportSave()
+    expect(downloads).toHaveLength(2)
+  })
+
+  it('drops a late download on leaving the game', async () => {
+    let release!: (response: Response) => void
+    await openCloud(() => new Promise((resolve) => { release = resolve }))
+    await exportSave()
+    await open(1)
+    await act(async () => release(Response.json({ etag: 'abc', payload: { career: {} } })))
+    expect(downloads).toEqual([])
+    expect(status()).toBe('')
+  })
+
+  it('clears the receipt when the exported copy changes', async () => {
+    localStorage.setItem('nightline90', '{"career":{}}')
+    await open(0, allStandings(guest)['nightline-90'])
+    await exportSave()
+    localStorage.removeItem('nightline90')
+    await open()
+    expect(status()).toBe('')
   })
 })
 

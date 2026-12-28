@@ -42,9 +42,7 @@ async function expectReel(page: Page, index: number) {
 }
 
 const shot = async (page: Page, info: TestInfo, name: string) => {
-  // Long enough for the ring and the fade to finish.
-  await page.waitForTimeout(300)
-  await page.screenshot({ path: `test-results/screens/lightbox-${name}-${info.project.name}.png`, scale: 'device' })
+  await page.screenshot({ path: `test-results/screens/lightbox-${name}-${info.project.name}.png`, scale: 'device', animations: 'disabled' })
 }
 
 test('each picture and its full-screen button fill the reel for short and long lists', async ({ page, isMobile }) => {
@@ -208,10 +206,11 @@ test('a mouse dragged across the picture opens nothing, and a click, a key or a 
   await thumb(page, 1).click()
   await expectReel(page, 1)
   const { x, y } = await middle(page)
-  const drag = async (by: number) => {
+  const drag = async (by: number, back = false) => {
     await page.mouse.move(x + by / 2, y)
     await page.mouse.down()
     await page.mouse.move(x - by / 2, y, { steps: 6 })
+    if (back) await page.mouse.move(x + by / 2, y)
     await page.mouse.up()
     // Long enough for a dialog to have come, had the drag asked for one.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
@@ -221,6 +220,7 @@ test('a mouse dragged across the picture opens nothing, and a click, a key or a 
     await expect(box(page)).toHaveCount(0)
   }
 
+  await drag(60, true)
   await drag(60)
   expect(chunks).toEqual([])
   await expect(box(page)).toHaveCount(0)
@@ -245,6 +245,7 @@ test('a mouse dragged across the picture opens nothing, and a click, a key or a 
 test('the thumbnails stay put from one caption to the next on a phone', async ({ page, isMobile }) => {
   test.skip(isMobile, 'sets its own sizes')
   const places: Record<number, number> = {}
+  const widths = new Set<number>()
   for (const [width, height] of [[320, 568], [390, 844], [640, 900]] as const) {
     await page.setViewportSize({ width, height })
     await openGame(page)
@@ -253,10 +254,12 @@ test('the thumbnails stay put from one caption to the next on a phone', async ({
       await thumb(page, index).click()
       await expectReel(page, index)
       tops.add(await page.locator('.thumbs').evaluate((thumbs) => thumbs.getBoundingClientRect().top + scrollY))
+      widths.add(await page.locator('.caption small').evaluate((counter) => counter.getBoundingClientRect().width))
     }
     places[width] = tops.size
   }
   expect(places).toEqual({ 320: 1, 390: 1, 640: 1 })
+  expect(widths.size).toBe(1)
 })
 
 test('turning the screen keeps the frame, in the lightbox and under it', async ({ page, viewport, isMobile }, info) => {
@@ -281,9 +284,13 @@ test('the page keeps its place at every width, with nothing out of the side', as
     await expectNoSidewaysScroll(page)
     await trigger(page).press('Enter')
     // Every number is big enough to hit, and none covers its neighbour.
-    const pips = await box(page).locator('.pips button').evaluateAll((all) => all.map((pip) => pip.getBoundingClientRect().toJSON() as DOMRect))
+    const numbers = box(page).locator('.pips button')
+    await expect(numbers).toHaveCount(CAPTIONS.length)
+    const pips = await numbers.evaluateAll((all) => all.map((pip) => pip.getBoundingClientRect().toJSON() as DOMRect))
     expect(Math.min(...pips.map((pip) => pip.width))).toBeGreaterThanOrEqual(24)
     expect(pips.every((pip, index) => pip.height === 44 && (!index || pip.left >= pips[index - 1]!.right - 0.1))).toBe(true)
+    const close = box(page).getByRole('button', { name: 'Close' })
+    expect(await close.evaluate((button) => button.getBoundingClientRect().top)).toBe(pips[0]!.top)
     for (const [index] of CAPTIONS.entries()) {
       await expectFrame(page, index)
       const bar = await box(page).locator('.bar').evaluate((bar) => [bar.scrollWidth - bar.clientWidth, Math.round(bar.getBoundingClientRect().bottom) - innerHeight])

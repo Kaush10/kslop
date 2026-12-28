@@ -105,6 +105,12 @@
   }
 
   .lightbox .pips button {
-    min-width: 0;
+    min-width: 24px;
+  }
+}
+
+@media (max-width: 360px) {
+  .lightbox .bar {
+    column-gap: 3px;
   }
 }

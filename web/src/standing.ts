@@ -2,7 +2,7 @@ import type { GameId, ListedSave, PlayStats, PlaySummary } from 'kslop/contract'
 import { isRecord } from 'kslop/progress'
 import { noteKey, parseLocalPlayRaw, parseNoteRaw, playKey, readRaw, type SyncNote } from 'kslop/storage'
 import type { Account } from './account'
-import { type Game, GAMES, GAMES_BY_ID } from './catalog'
+import { type Game, GAMES } from './catalog'
 
 /** This browser's own copy of a save. The games share this site's origin, so the storefront can read them. */
 export interface DeviceSave {
@@ -28,19 +28,33 @@ export interface Checked {
 /** The key the SDK files its notes about a game's save under. */
 export const noteName = (game: Game) => (typeof game.saveKey === 'string' ? game.saveKey : game.saveKey[0]!)
 
-type Memo<T> = { raw: string | null; value: T }
-const deviceCache = new Map<GameId, { raw: string | null; raws: (string | null)[] | null; noteRaw: string | null; device: DeviceSave | null }>()
+/** Wirt Dash syncs these in this order, each a table by track. */
+export const WIRT_RECORDS = ['best', 'trials', 'tapes', 'scores', 'splits', 'sections'] as const
+
+export function wirtRecords(save: Record<string, unknown>) {
+  const records: Record<string, unknown> = {}
+  // The track numbers are integer keys, so JSON already writes them in order.
+  for (const key of WIRT_RECORDS) {
+    const table = save[key]
+    if (table && typeof table === 'object' && Object.keys(table).length) records[key] = table
+  }
+  if (typeof save.legacyTrack === 'number' && save.legacyTrack > 1) records.legacyTrack = save.legacyTrack
+  return Object.keys(records).length ? records : null
+}
+
+type StoredSave = DeviceSave & { note: SyncNote | null; settingsOnly: boolean }
+const deviceCache = new Map<GameId, { raws: (string | null)[]; noteRaw: string | null; device: StoredSave | null }>()
 const parsedDevices = new WeakMap<DeviceSave, Record<string, unknown>>()
-const noteCache = new Map<GameId, Memo<SyncNote | null>>()
-const playCache = new Map<GameId, Memo<PlayStats | null>>()
+const playCache = new Map<GameId, { raw: string | null; value: PlayStats | null }>()
 
 export const parsedDeviceSave = (device: DeviceSave) => parsedDevices.get(device)
 
-function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (raw: string | null) => T): T {
-  const hit = cache.get(key)
-  if (hit && hit.raw === raw) return hit.value
-  const value = parse(raw)
-  cache.set(key, { raw, value })
+function readCachedPlay(id: GameId) {
+  const raw = readRaw(playKey(id))
+  const hit = playCache.get(id)
+  if (hit?.raw === raw) return hit.value
+  const value = parseLocalPlayRaw(raw)
+  playCache.set(id, { raw, value })
   return value
 }
 
@@ -48,62 +62,47 @@ function memo<K, T>(cache: Map<K, Memo<T>>, key: K, raw: string | null, parse: (
 export const savedTime = (time: unknown) =>
   typeof time === 'number' && Number.isInteger(time) && time > 0 && time <= 8.64e15 ? time : null
 
-export const readCachedNote = (game: Game, raw = readRaw(noteKey(noteName(game)))) => memo(noteCache, game.id, raw, (raw) => {
-  const note = parseNoteRaw(raw, game.schemaVersion)
-  if (note) note.savedAt = savedTime(note.savedAt)
-  return note
-})
-const readCachedPlay = (id: GameId) => memo(playCache, id, readRaw(playKey(id)), parseLocalPlayRaw)
-
-export function hasDeviceSave(id: GameId): boolean {
-  const key = GAMES_BY_ID[id].saveKey
-  return typeof key === 'string' ? readRaw(key) !== null : key.some((k) => readRaw(k) !== null)
-}
-
-export function readDeviceSave(game: Game): DeviceSave | null {
+export function readDeviceSave(game: Game): StoredSave | null {
   try {
     const key = game.saveKey
     const noteRaw = readRaw(noteKey(noteName(game)))
     const cached = deviceCache.get(game.id)
-    let raw: string | null = null
-    let raws: (string | null)[] | null = null
+    let raws: (string | null)[]
     let record: Record<string, unknown> | null = null
     if (typeof key === 'string') {
-      raw = localStorage.getItem(key)
-      if (cached && cached.raw === raw && cached.noteRaw === noteRaw) return cached.device
+      const raw = localStorage.getItem(key)
+      if (cached?.noteRaw === noteRaw && raw === cached.raws[0]) return cached.device
+      raws = [raw]
       const parsed: unknown = raw === null ? null : JSON.parse(raw)
       if (isRecord(parsed)) record = parsed
     } else {
-      if (cached?.raws && cached.noteRaw === noteRaw && key.every((k, i) => readRaw(k) === cached.raws![i])) return cached.device
+      if (cached?.noteRaw === noteRaw && key.every((k, i) => readRaw(k) === cached.raws[i])) return cached.device
       raws = key.map(readRaw)
-      const out: Record<string, unknown> = {}
-      let used = false
-      for (let i = 0; i < key.length; i++) {
-        if (raws[i] === null) continue
+      for (const [i, raw] of raws.entries()) {
+        if (raw === null) continue
         try {
-          const parsed: unknown = JSON.parse(raws[i]!)
-          if (parsed !== null) {
-            out[key[i]!] = parsed
-            used = true
-          }
+          const parsed: unknown = JSON.parse(raw)
+          if (parsed !== null) (record ??= {})[key[i]!] = parsed
         } catch {}
       }
-      if (used) record = out
     }
-    const text = record ? JSON.stringify(record) : null
-    const note = readCachedNote(game, noteRaw)
-    const device = text
-      ? {
-          text,
-          progress: game.progress(record!),
-          owner: note?.userId ?? null,
-          bytes: bytesOf(text),
-          savedAt: note?.savedAt ?? null,
-          schemaVersion: note?.schemaVersion ?? game.schemaVersion,
-        }
-      : null
-    if (device && record) parsedDevices.set(device, record)
-    deviceCache.set(game.id, { raw, raws, noteRaw, device })
+    let device: StoredSave | null = null
+    if (record) {
+      const text = JSON.stringify(record)
+      const note = parseNoteRaw(noteRaw, game.schemaVersion)
+      device = {
+        text,
+        note,
+        settingsOnly: game.id === 'wirt-dash' && !wirtRecords(record),
+        progress: game.progress(record),
+        owner: note?.userId ?? null,
+        bytes: bytesOf(text),
+        savedAt: savedTime(note?.savedAt),
+        schemaVersion: note?.schemaVersion ?? game.schemaVersion,
+      }
+      parsedDevices.set(device, record)
+    }
+    deviceCache.set(game.id, { raws, noteRaw, device })
     return device
   } catch {
     return null
@@ -144,12 +143,13 @@ export function standing(game: Game, account: Account): Standing {
   const device = readDeviceSave(game)
   const cloud = record?.save ?? null
   const local = readCachedPlay(game.id)
-  const launched = savedTime(Number(readRaw(LAUNCH_KEYS[game.id])))
+  const launched = savedTime(Number(readRaw(launchKey(game.id))))
   const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, savedTime(local?.lastPlayedAt) ?? 0, launched ?? 0) || null
   const checked = device === record?.checked?.device ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
   const copies = checked?.copies
-  const progress = cloud && copies !== 'device' && (!device || isBehind(game, account, cloud))
+  // Keep local settings for restore, but they have no progress to upload or to show ahead of the cloud.
+  const progress = cloud && copies !== 'device' && (!device || device.settingsOnly || isBehind(device, account, cloud))
     ? cloudProgress(cloud, record!.stats ?? local)
     : (device?.progress ?? null)
   const [light, sync] = freshness(account, device, cloud, copies)
@@ -161,7 +161,7 @@ export function standing(game: Game, account: Account): Standing {
     lastPlayedAt,
     sessions: { cloud: record?.stats?.sessions ?? 0, device: local?.sessions ?? 0 },
     progress,
-    light,
+    light: device?.settingsOnly && !cloud ? 'off' : light,
     status: cloud
       ? `${synced ? 'Synced' : 'In cloud'} ${ago(cloud.updatedAt)}`
       : device
@@ -178,8 +178,7 @@ export function standing(game: Game, account: Account): Standing {
 export const inBrief = ({ light, status, sync, copies }: Standing) => ({ light, status: copies && copies !== 'synced' ? sync : status })
 
 /** Whether the save here is someone else's, or one the cloud has moved on from. */
-function isBehind(game: Game, { user }: Account, cloud: ListedSave): boolean {
-  const note = readCachedNote(game)
+function isBehind({ note }: StoredSave, { user }: Account, cloud: ListedSave): boolean {
   if (note?.userId && note.userId !== user!.id) return true
   // An import has no etag. It is what the player chose last, so it is not behind.
   return !!note?.etag && note.etag !== cloud.etag
@@ -204,16 +203,16 @@ function freshness({ status }: Account, device: DeviceSave | null, cloud: Listed
   return [status === 'guest' ? 'off' : 'warn', 'Local only']
 }
 
-const LAUNCH_KEYS = Object.fromEntries(GAMES.map((game) => [game.id, `kslop.launched.${game.id}`])) as Record<GameId, string>
+const launchKey = (id: GameId) => `kslop.launched.${id}`
 
 /** The storefront's own note of the last launch, for games that do not report their sessions yet. */
 export function noteLaunch(id: GameId): void {
   try {
-    localStorage.setItem(LAUNCH_KEYS[id], String(Date.now()))
+    localStorage.setItem(launchKey(id), String(Date.now()))
   } catch {}
 }
 
-export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), playKey(game.id), LAUNCH_KEYS[game.id]].flat()))
+export const standingKeys = new Set(GAMES.flatMap((game) => [game.saveKey, noteKey(noteName(game)), playKey(game.id), launchKey(game.id)].flat()))
 
 const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium' })
 

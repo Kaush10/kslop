@@ -23,18 +23,21 @@ let handle: ((key: string) => boolean) | undefined
 let loading: Promise<void> | undefined
 const queue: string[] = []
 
+/** Input waiting for navigation belongs to the control and game that received it. */
+export const discardKeys = () => {
+  queue.length = 0
+}
+
 export const preloadNav = () =>
-  handle
-    ? undefined
-    : (loading ??= import('./nav')
-        .then(({ handleNavKey }) => {
-          handle = handleNavKey
-          for (const key of queue.splice(0)) handleNavKey(key)
-        })
-        .catch(() => {
-          loading = undefined
-          queue.length = 0
-        }))
+  loading ??= import('./nav')
+    .then((nav) => {
+      handle = nav.handleNavKey
+      for (const key of queue.splice(0)) handle(key)
+    })
+    .catch(() => {
+      loading = undefined
+      discardKeys()
+    })
 
 // Some IMEs set keyCode 229 even before the composition flag is set.
 const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229
@@ -68,21 +71,17 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
       void preloadNav()
     }
   }
-  // Input waiting for the navigation code belongs to the control that received it.
-  const discard = () => {
-    queue.length = 0
-  }
   const onPointer = () => {
-    discard()
+    discardKeys()
     usingKeyboard = false
   }
-  addEventListener('focusin', discard)
+  addEventListener('focusin', discardKeys)
   addEventListener('keydown', onAnyKey, true)
   addEventListener('keydown', onKey)
   addEventListener('pointerdown', onPointer)
   return () => {
-    discard()
-    removeEventListener('focusin', discard)
+    discardKeys()
+    removeEventListener('focusin', discardKeys)
     removeEventListener('keydown', onAnyKey, true)
     removeEventListener('keydown', onKey)
     removeEventListener('pointerdown', onPointer)

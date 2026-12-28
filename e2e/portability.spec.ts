@@ -346,6 +346,24 @@ test('every save goes into one file, each marked with the copy it is', async ({ 
   await expectNoSidewaysScroll(page)
 })
 
+test('overlapping presses of Export all saves download one bundle', async ({ page }) => {
+  await signIn(page, newName())
+  await putSave(page, 'cyberworlds', { zenith: { awakened: true } })
+  await open(page, 'nightline-90')
+  const url = `${API}/api/saves/cyberworlds`
+  const release = await hold(page, url)
+  const asked = page.waitForRequest(url)
+  const exporter = button(page, 'Export all saves')
+  let downloads = 0
+  page.on('download', () => downloads++)
+  await exporter.click()
+  await asked
+  await exporter.press('Enter')
+  release()
+  await expect(page.getByRole('status')).toHaveText('Exported Cyberworlds (cloud).')
+  await expect.poll(() => downloads).toBe(1)
+})
+
 test('an export of every save is whole or not at all', async ({ page }) => {
   await signIn(page, newName())
   await putSave(page, 'cyberworlds', { zenith: { awakened: true } })

@@ -330,9 +330,7 @@
     width: 50%;
   }
 
-  .controls[data-device='Keyboard'] td:not([data-for='Keyboard']),
-  .controls[data-device='Gamepad'] td:not([data-for='Gamepad']),
-  .controls[data-device='Touch'] td:not([data-for='Touch']) {
+  .controls td:not([data-current]) {
     display: none;
   }
 }

@@ -30,7 +30,7 @@ export function Link({ to, onPointerDown, ...rest }: { to: string } & AnchorHTML
       href={to}
       onPointerDown={(event) => {
         onPointerDown?.(event)
-        load(parse(new URL(to, location.href)).view)?.catch(() => {})
+        load(parse(event.currentTarget).view)?.catch(() => {})
       }}
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -56,29 +56,18 @@ export const Play = ({ game, children, ...rest }: { game: Game; children?: React
   )
 
 export const Logo = ({ game }: { game: Game }) => (
-  <img className="logo" src={game.logo.src} width={game.logo.width} height={game.logo.height} alt={game.name} />
+  <img className="logo" {...game.logo} alt={game.name} />
 )
 
-export const Hero = ({
-  game,
-  fetchPriority,
-  decoding,
-  ...rest
-}: {
-  game: Game
-  className?: string
-  fetchPriority?: 'high' | 'low' | 'auto'
-  decoding?: 'sync' | 'async' | 'auto'
-  onLoad?: () => void
-}) => (
+export const Hero = ({ game, active }: { game: Game; active: boolean }) => (
   <img
-    {...rest}
+    className={active ? 'on' : ''}
     src={art(game.id, 'hero-1200')}
     srcSet={`${art(game.id, 'hero-1200')} 1200w, ${art(game.id, 'hero-2400')} 2400w`}
     // On desktop the art covers a tall box; on phones the stage is 54svh, so 1200w is already 1.5x+ screen density.
     sizes="(max-width: 640px) 600px, max(100vw, 120vh)"
-    fetchPriority={fetchPriority ?? (rest.className === 'on' ? 'high' : 'low')}
-    decoding={decoding ?? (rest.className === 'on' ? 'auto' : 'async')}
+    fetchPriority={active ? 'high' : 'low'}
+    decoding={active ? 'auto' : 'async'}
     style={theme(game)}
     alt=""
     draggable={false}

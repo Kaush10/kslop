@@ -183,6 +183,10 @@ test('the Spotlight says where the game on show stands on one line, and nothing 
     ]) {
       await page.keyboard.press(key!)
       await expect(spotlight(page, name!)).toBeVisible()
+      if (name === 'Cyberworlds') {
+        const overflow = await page.locator('.hero .locked').evaluate((button) => button.scrollWidth - button.clientWidth)
+        expect(overflow, `at ${size.width}px`).toBe(0)
+      }
       await expect(readout.locator(':scope > *')).toHaveText(says)
       await expect(readout.locator('.light')).toHaveAttribute('data-light', light!)
       await expect(readout.locator('.progress')).toHaveCount(says.length > 1 ? 1 : 0)
@@ -242,6 +246,34 @@ test('the Saves tab counts the saves that need a look, and keeps its size', asyn
     await expect(saves).toHaveAccessibleName(left)
   }
   await expect(light).toHaveCount(0)
+})
+
+test('Wirt Dash settings alone leave cloud progress visible and need no attention', async ({ page }) => {
+  await signIn(page, newName())
+  await keep(page, { 'night-shift.set.3': { music: 7, best: {}, trials: {} } })
+  await page.reload()
+  await expect(page.locator('.me')).toContainText('player-')
+  await expect(page.locator('.topbar nav a').nth(1)).toHaveAccessibleName('Saves')
+  await putSave(page, 'wirt-dash', { best: { 1: 41 } }, undefined, 3)
+  await page.goto(`${STORE}games/wirt-dash/`)
+  await expect(page.locator('.playbar')).toContainText('1 of 10 tracks')
+})
+
+test('a locked game’s warning follows storage and sign-out in another window', async ({ page, context }) => {
+  await signIn(page, newName())
+  const saves = page.locator('.topbar nav a').nth(1)
+  const other = await context.newPage()
+  await other.goto(`${STORE}saves/`)
+  await keep(other, { 'cyberworlds.journey': { zenith: { awakened: true } } })
+  await expect(saves).toHaveAccessibleName('Saves (1 game needs attention)')
+  await expect(saves.locator('.light')).toHaveCount(1)
+  const release = await hold(page, `${API}/auth/session?*`)
+  await other.getByRole('button', { name: 'Sign out' }).click()
+  await expect(other.locator('.me')).toHaveText('Sign in')
+  await expect(page.locator('.me')).toHaveText('Sign in')
+  await expect(saves).toHaveAccessibleName('Saves')
+  await expect(saves.locator('.light')).toHaveCount(0)
+  release()
 })
 
 test('progress on another device moves the spotlight when the account arrives, unless PLAY is already in hand', async ({ page }) => {

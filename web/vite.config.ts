@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
+import type {} from 'vitest/config'
 import { type Page, PAGES } from './src/pages.ts'
 
 const BASE = '/kslop/'
@@ -123,7 +124,9 @@ export default defineConfig({
   base: BASE,
   plugins: [stripPreloadHelper(), reactEsm(), react(), pages()],
   // Each page's HTML names what to preload, and every browser with ES2024 can.
-  build: { target: 'es2024', assetsInlineLimit: 0, modulePreload: false },
+  // The only standalone sheet is on every page. Lazy views carry their own styles inline.
+  build: { target: 'es2024', assetsInlineLimit: 0, modulePreload: false, cssCodeSplit: false },
+  test: { css: true },
   // GitHub Pages sends no "Vary: Origin". With it, Safari ignores the preloaded font and fetches it again.
   preview: { cors: false },
 })

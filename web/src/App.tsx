@@ -50,43 +50,40 @@ export function App() {
 
   useEffect(() => {
     void refresh()
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
     // A player comes back from a game to this same page, with a newer save.
-    const onReturn = () => {
+    document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') void refresh()
-    }
-    const onRestore = ({ persisted }: PageTransitionEvent) => {
+    }, options)
+    addEventListener('pageshow', ({ persisted }) => {
       if (persisted) void refresh()
-    }
-    const onOnline = () => void refresh()
+    }, options)
+    addEventListener('online', refresh, options)
     // A single save can update several slots and its sync note together.
     let timer: number | undefined
-    const onStorage = ({ key }: StorageEvent) => {
+    addEventListener('storage', ({ key }) => {
       if (key !== null && !standingKeys.has(key)) return
       clearTimeout(timer)
       timer = window.setTimeout(refresh, 100)
-    }
-    addEventListener('storage', onStorage)
-    document.addEventListener('visibilitychange', onReturn)
-    addEventListener('pageshow', onRestore)
-    addEventListener('online', onOnline)
-    return () => {
-      clearTimeout(timer)
-      removeEventListener('storage', onStorage)
-      document.removeEventListener('visibilitychange', onReturn)
-      removeEventListener('pageshow', onRestore)
-      removeEventListener('online', onOnline)
-    }
-  }, [])
+    }, options)
 
-  useEffect(() => {
     // Once this page has all it needs, the others are fetched too, so that opening one does not have to wait.
     const preload = () => {
-      ;(['game', 'saves'] as const).forEach((view) => load(view)?.catch(() => {}))
+      load('game')?.catch(() => {})
+      load('saves')?.catch(() => {})
       void preloadNav()
     }
-    if (document.readyState === 'complete') return preload()
-    addEventListener('load', preload, { once: true })
-    return () => removeEventListener('load', preload)
+    if (document.readyState === 'complete') preload()
+    else addEventListener('load', preload, { ...options, once: true })
+
+    const onGamepad = () => void import('./gamepad').catch(() => {})
+    addEventListener('gamepadconnected', onGamepad, options)
+    if (gamepads().some(Boolean)) onGamepad()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
   }, [])
 
   useEffect(() => {
@@ -99,14 +96,6 @@ export function App() {
       stop()
     }
   }, [route])
-
-  useEffect(() => {
-    // Nothing runs until a controller is there, and it stops when the last one goes.
-    const onGamepad = () => void import('./gamepad').catch(() => {})
-    addEventListener('gamepadconnected', onGamepad)
-    if (gamepads().some(Boolean)) onGamepad()
-    return () => removeEventListener('gamepadconnected', onGamepad)
-  }, [])
 
   const arrived = useRef(false)
   useEffect(() => {
@@ -246,13 +235,13 @@ function TopBar({ view, account: { status, user }, standings }: { view: string; 
         })}
       </nav>
       <Link className="me" to={paths.saves}>
-        {status === 'signed-in' && user ? (
+        {user ? (
           <>
             {user.avatarUrl ? <img src={user.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span aria-hidden="true">{user.name.slice(0, 1)}</span>}
             {user.name}
           </>
         ) : (
-          { loading: '', guest: 'Sign in', offline: 'Offline', 'signed-in': '' }[status]
+          status === 'guest' ? 'Sign in' : status === 'offline' ? 'Offline' : ''
         )}
       </Link>
     </div>

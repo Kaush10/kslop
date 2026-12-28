@@ -1,10 +1,8 @@
 import type { GameId } from 'kslop/contract'
 import { FUHDEV_KEYS, isRecord, isRideSlot, isRoute } from 'kslop/progress'
 import type { Game } from './catalog'
-import { type DeviceSave, parsedDeviceSave } from './standing'
+import { type DeviceSave, parsedDeviceSave, WIRT_RECORDS, wirtRecords } from './standing'
 
-/** Wirt Dash syncs these in this order, each a table by track. */
-const WIRT_RECORDS = ['best', 'trials', 'tapes', 'scores', 'splits', 'sections'] as const
 const WIRT_RECORD_SET = new Set<string>(WIRT_RECORDS)
 const NIGHTLINE_SETTINGS = new Set(['quality', 'native4K', 'camera', 'volume', 'music', 'metric', 'autoGas', 'track'])
 
@@ -66,40 +64,6 @@ export function onto(game: Game, save: Fields, device: DeviceSave | null): Field
 
 const cloudCache = new Map<GameId, { text: string; cloud: string | null }>()
 
-function wirtRecords(save: Fields): string | null {
-  const records: Record<string, unknown> = {}
-  let any = false
-  for (const key of WIRT_RECORDS) {
-    const values = save[key]
-    if (values && typeof values === 'object') {
-      const keys = Object.keys(values)
-      if (!keys.length) continue
-      let sorted = true
-      for (let i = 1; i < keys.length; i++) {
-        if (Number(keys[i - 1]) > Number(keys[i])) {
-          sorted = false
-          break
-        }
-      }
-      if (sorted) {
-        records[key] = values
-      } else {
-        keys.sort((a, b) => Number(a) - Number(b))
-        const ordered: Record<string, unknown> = {}
-        const rec = values as Record<string, unknown>
-        for (const k of keys) ordered[k] = rec[k]
-        records[key] = ordered
-      }
-      any = true
-    }
-  }
-  if (typeof save.legacyTrack === 'number' && save.legacyTrack > 1) {
-    records.legacyTrack = save.legacyTrack
-    any = true
-  }
-  return any ? JSON.stringify(records) : null
-}
-
 /** A NIGHTLINE 90 ghost stays on its device. On its own it can be larger than the cloud takes. */
 export function withoutGhost(save: Fields, text?: string): string {
   if (!isRecord(save.best) || !('replay' in save.best)) return text ?? JSON.stringify(save)
@@ -116,7 +80,8 @@ export function cloudText(game: Game, device: DeviceSave): string | null {
   const save = fieldsOf(device)
   let cloud: string | null
   if (game.id === 'wirt-dash') {
-    cloud = wirtRecords(save)
+    const records = wirtRecords(save)
+    cloud = records && JSON.stringify(records)
   } else {
     const clean: Record<string, unknown> = Object.create(null)
     for (const field in save) {

@@ -3,6 +3,7 @@ import type { GameId } from 'kslop/contract'
 import { createFakeApi } from 'kslop/fake-api'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { art, GAMES } from './catalog'
+import styles from './preview.css?inline'
 import { theme } from './ui'
 
 const game = GAMES[0]!
@@ -73,6 +74,7 @@ export function Preview() {
 
   return (
     <section className="preview" style={theme(game)}>
+      <style>{styles}</style>
       <div>
         <h2>What you see in a game</h2>
         <p>

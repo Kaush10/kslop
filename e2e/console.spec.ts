@@ -539,6 +539,22 @@ test.describe('the keyboard', () => {
     expect(await started(page)).toEqual(['/fuhdev/'])
   })
 
+  test('a delayed P cannot launch the next game on the same PLAY link', async ({ page }) => {
+    await stopGames(page)
+    const release = await hold(page, /\/nav-/)
+    await page.goto(STORE)
+    const play = page.locator('.hero .play')
+    await play.focus()
+    await page.keyboard.press('p')
+    await page.keyboard.press('ArrowLeft')
+    await expect(play).toHaveAccessibleName('Play Wirt Dash')
+    await expect(play).toBeFocused()
+    release()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.getByRole('link', { name: 'Details' })).toBeFocused()
+    expect(await started(page)).toEqual([])
+  })
+
   test('P opens the game', async ({ page }) => {
     await page.route('https://kaushrajesh.com/**', (route) => route.fulfill({ contentType: 'text/html', body: '<title>The game</title>' }))
     await openLibrary(page)

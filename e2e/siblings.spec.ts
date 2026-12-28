@@ -56,10 +56,10 @@ test.describe('from the keyboard', () => {
     }
 
     // Held down, it turns once.
-    for (let i = 0; i < 4; i++) {
-      await page.keyboard.down('PageDown')
-      await page.waitForTimeout(60)
-    }
+    await page.keyboard.down('PageDown')
+    await onGame(page, 'cyberworlds')
+    await expect(play(page)).toBeFocused()
+    for (let i = 0; i < 3; i++) await page.keyboard.down('PageDown')
     await page.keyboard.up('PageDown')
     await onGame(page, 'cyberworlds')
     await expect(play(page)).toBeFocused()

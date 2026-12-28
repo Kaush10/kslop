@@ -544,6 +544,11 @@ kbd {
   font-size: 18px;
 }
 
+.hero .locked {
+  white-space: normal;
+  text-align: center;
+}
+
 .hero .key {
   min-height: 54px;
 }
@@ -1059,54 +1064,6 @@ kbd {
   margin-top: 22px;
 }
 
-.preview {
-  display: grid;
-  grid-template-columns: minmax(300px, 400px) minmax(0, 1fr);
-  align-items: center;
-  gap: 28px;
-  margin-top: 56px;
-}
-
-.preview p {
-  margin: 10px 0 18px;
-}
-
-.preview .keys {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.demo {
-  position: relative;
-}
-
-.demo > img {
-  width: 100%;
-  border-radius: 8px;
-}
-
-.corner {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-}
-
-.demo dl {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  display: flex;
-  gap: 28px;
-  padding: 12px 18px;
-  border-radius: 6px;
-  background: #0b0d0fe0;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.demo dd {
-  font-weight: 650;
-}
-
 /* The keys that work right now. Only for people with a keyboard in front of them. */
 
 .legend {
@@ -1222,8 +1179,7 @@ kbd {
     padding-bottom: 32px;
   }
 
-  .slots,
-  .preview {
+  .slots {
     grid-template: none / minmax(0, 1fr);
   }
 
@@ -1234,10 +1190,6 @@ kbd {
 
   .slot {
     grid-column: auto;
-  }
-
-  .preview .keys {
-    flex-direction: row;
   }
 }
 
@@ -1327,6 +1279,10 @@ kbd {
 
   .hero .play {
     flex: 1;
+  }
+
+  .hero .locked {
+    padding-inline: 8px;
   }
 
   .ticks {
@@ -1484,19 +1440,6 @@ kbd {
 
   .confirm .key {
     flex: 1;
-  }
-
-  .preview .keys {
-    flex-direction: column;
-  }
-
-  .demo > img {
-    height: 320px;
-    object-fit: cover;
-  }
-
-  .demo dl {
-    left: 16px;
   }
 }
 

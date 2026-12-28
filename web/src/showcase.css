@@ -81,6 +81,7 @@
 .caption small {
   float: right;
   margin-left: 16px;
+  font-variant-numeric: tabular-nums;
   font-size: 14px;
   line-height: 24px;
 }
