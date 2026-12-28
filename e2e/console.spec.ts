@@ -790,12 +790,16 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1–4LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Switch full-screen picture←→LBRB', 'Jump to full-screen picture1–9HomeEndNone', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1–4LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Switch full-screen picture←→LBRB', 'Jump to picture1–9HomeEndNone', 'Compare save copiesCNone', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
     await page.waitForTimeout(300)
     await page.screenshot({ path: `test-results/screens/shortcuts-${info.project.name}.png`, scale: 'device' })
+    if (!info.project.use.isMobile) {
+      await page.setViewportSize({ width: 1440, height: 600 })
+      expect(await sheet(page).evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0)
+    }
 
     // The arrows stay inside, and Escape closes the sheet, not the page.
     await page.keyboard.press('ArrowDown')

@@ -70,6 +70,6 @@
 @media (max-height: 700px) {
   .shortcuts th,
   .shortcuts td {
-    padding-block: 2px;
+    padding-block: 0;
   }
 }

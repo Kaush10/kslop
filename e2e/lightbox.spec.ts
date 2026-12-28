@@ -392,9 +392,41 @@ test.describe('from the keyboard', () => {
     await expect(box(page)).toHaveCount(0)
     await expect(trigger(page)).toBeFocused()
     await expectReel(page, 3)
-    // With it closed, the numbers mean nothing here.
+  })
+
+  test('1 to 9, Home and End jump to a picture on the page too, and nowhere else on it', async ({ page }) => {
+    await openGame(page)
+    // From the picture itself, the ring stays where it is.
+    await trigger(page).focus()
+    for (const [key, index] of [['3', 2], ['5', 2], ['0', 2], ['Control+1', 2], ['Home', 0], ['End', 3]] as const) {
+      await page.keyboard.press(key)
+      await expectReel(page, index)
+      await expect(trigger(page)).toBeFocused()
+    }
+    // From a thumbnail, it goes with the picture.
+    await thumb(page, 3).focus()
+    for (const [key, index] of [['2', 1], ['End', 3], ['Home', 0]] as const) {
+      await page.keyboard.press(key)
+      await expectReel(page, index)
+      await expect(thumb(page, index)).toBeFocused()
+    }
+    // The strip can be dragged away from the thumbnail in focus. Its own number brings it back.
+    await page.locator('.reel').evaluate((reel) => reel.scrollTo({ left: 2 * reel.clientWidth, behavior: 'instant' }))
+    await expectReel(page, 2)
     await page.keyboard.press('1')
-    await expectReel(page, 3)
+    await expectReel(page, 0)
+    await expect(thumb(page, 0)).toBeFocused()
+
+    await page.locator('.playbar .play').focus()
+    await page.keyboard.press('3')
+    await page.waitForTimeout(300)
+    await expectReel(page, 0)
+
+    // Straight on to full screen, it opens the picture the key named.
+    await trigger(page).focus()
+    await page.keyboard.press('4')
+    await page.keyboard.press('Enter')
+    await expectFrame(page, 3)
   })
 
   test('closing before a scroll event keeps the picture already on screen', async ({ page }) => {

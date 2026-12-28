@@ -36,7 +36,7 @@ const withPads = (getGamepads: () => unknown[]) => Object.defineProperty(navigat
 async function open(at = 0, standing?: Standing) {
   const [{ GameView }, { GAMES }] = await Promise.all([import('../src/GameView'), import('../src/catalog')])
   const game = GAMES[at]!
-  await act(async () => root.render(<GameView key={game.id} game={game} standing={standing ?? standings[game.id]} />))
+  await act(async () => root.render(<GameView key={game.id} game={game} standings={standing ? { ...standings, [game.id]: standing } : standings} />))
 }
 
 it.each([

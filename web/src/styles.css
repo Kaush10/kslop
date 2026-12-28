@@ -788,13 +788,14 @@ kbd {
 .sides {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 2px 12px;
 }
 
+/* Shared rows, so that a line that wraps in one does not put its card out of step with the other's. */
 .sides button {
   display: grid;
-  align-content: start;
-  gap: 2px;
+  grid-row: span 4;
+  grid-template-rows: subgrid;
   padding: 16px 18px;
   border-radius: 8px;
   background: var(--graphite);
@@ -805,6 +806,22 @@ kbd {
 .sides [aria-selected='true'] {
   background: var(--plate);
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The copy saved last says by how much. */
+.sides button > :first-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.sides b {
+  color: var(--bone);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+  white-space: nowrap;
 }
 
 .sides strong {
@@ -1380,7 +1397,7 @@ kbd {
   }
 
   .sides {
-    gap: 8px;
+    column-gap: 8px;
   }
 
   .sides button {
