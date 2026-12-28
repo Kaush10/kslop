@@ -2,6 +2,7 @@
  * Spatial console navigation. Loaded lazily on window load or first navigation key press so cold entry stays lean.
  */
 import { type Direction, focusOn } from './focus'
+import { navigate } from './router'
 
 /** The bar along the bottom stays on screen, so it would always be the nearest thing below. */
 const FOCUSABLE = 'a[href], button:not(:disabled, .legend *)'
@@ -153,10 +154,19 @@ export function moveFocus(direction: Direction): boolean {
   return next !== undefined
 }
 
-/** Turns the Library to a game. Focus on PLAY or Details stays there, and from anywhere else it goes to the game's card. */
+/**
+ * Turns to a game. In the Library, focus on PLAY or Details stays there, and from anywhere else it goes to the game's
+ * card. A game's own page gives way to the next one, which starts on its PLAY.
+ */
 function turnTo(key: string): boolean {
+  if (document.querySelector('dialog[open]')) return false
+  const beside = key.startsWith('Page') && document.querySelector<HTMLAnchorElement>(`.siblings [rel=${key === 'PageUp' ? 'prev' : 'next'}]`)
+  if (beside) {
+    navigate(beside.pathname)
+    return true
+  }
   const cards = [...document.querySelectorAll<HTMLElement>('.shelf [aria-current]')]
-  if (!cards.length || document.querySelector('dialog[open]')) return false
+  if (!cards.length) return false
   const by = { PageUp: cards.length - 1, PageDown: 1 }[key]
   const index = by ? (cards.findIndex((card) => card.ariaCurrent === 'true') + by) % cards.length : Number(key) - 1
   // Hover can change the spotlight while the destination card already has focus.

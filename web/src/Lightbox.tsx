@@ -1,25 +1,21 @@
 import { type CSSProperties, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { type Game, art } from './catalog'
-import { usingKeyboard } from './focus'
+import { ActionIcon } from './export'
+import { focusOn, usingKeyboard } from './focus'
 import styles from './lightbox.css?inline'
 import { useStrip } from './useStrip'
 
 /** A controller's shoulder buttons arrive as Page Up and Page Down. */
 const STEPS: Record<string, number> = { ArrowLeft: -1, PageUp: -1, ArrowRight: 1, PageDown: 1 }
 
-/** The frame a key leads to, going round at both ends, or undefined when the key is for something else. */
+/** The frame a key leads to, or undefined when the key is for something else. Steps go round at both ends. */
 export function frameAfter(key: string, at: number, count: number): number | undefined {
   if (key === 'Home') return 0
   if (key === 'End') return count - 1
+  if (/^[1-9]$/.test(key)) return Number(key) <= count ? Number(key) - 1 : undefined
   const by = STEPS[key]
   return by && (at + by + count) % count
 }
-
-const Chevron = ({ d }: { d: string }) => (
-  <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
-    <path d={d} />
-  </svg>
-)
 
 /** Native scrolling handles swipes. The reel underneath follows each change of frame. */
 export function Lightbox({
@@ -48,18 +44,24 @@ export function Lightbox({
   }, [])
 
   const { frame, show, onScroll } = useStrip(strip, at, onStep)
-  const press = (key: string) => {
-    const to = frameAfter(key, frame(), shots.length)
-    if (to === undefined) return false
+  const go = (to: number) => {
     show(to)
     onStep(to)
-    return true
+  }
+  const press = (key: string) => {
+    const to = frameAfter(key, frame(), shots.length)
+    if (to !== undefined) go(to)
+    return to
   }
 
   // A click on a picture can leave the focus on nothing. Listen before the page's own arrow keys.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (!dialog.current!.open || event.metaKey || event.ctrlKey || event.altKey) return
-    if (press(event.key)) event.preventDefault()
+    const to = press(event.key)
+    if (to === undefined) return
+    event.preventDefault()
+    // On a number, the ring goes with the picture. Any other button keeps it.
+    focusOn((event.target as Element).closest('.pips')?.children[to] as HTMLElement | undefined)
   })
   useLayoutEffect(() => {
     document.addEventListener('keydown', onKey)
@@ -87,14 +89,18 @@ export function Lightbox({
       </ul>
       <div className="bar">
         <p aria-live="polite">{shots[at]}</p>
-        <span>
-          {at + 1} / {shots.length}
-        </span>
         <button className="key" type="button" aria-label="Previous screenshot" onClick={() => press('ArrowLeft')}>
-          <Chevron d="m12 4.5-5.5 5.5 5.5 5.5" />
+          <ActionIcon name="previous" />
         </button>
+        <div className="pips" role="group" aria-label="Choose a screenshot">
+          {shots.map((caption, index) => (
+            <button key={caption} type="button" aria-label={`${index + 1}. ${caption}`} aria-current={index === at} onClick={() => go(index)}>
+              {index + 1}
+            </button>
+          ))}
+        </div>
         <button className="key" type="button" aria-label="Next screenshot" ref={next} onClick={() => press('ArrowRight')}>
-          <Chevron d="m8 4.5 5.5 5.5L8 15.5" />
+          <ActionIcon name="next" />
         </button>
         <button className="key" type="button" onClick={() => dialog.current!.close()}>
           Close

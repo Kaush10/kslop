@@ -1,5 +1,37 @@
-.diff p {
+.diff p,
+.diff .kinds {
   font: 14px/1.5 Archivo, system-ui, sans-serif;
+}
+
+.diff .kinds {
+  display: flex;
+  gap: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--graphite);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.diff .kinds button {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 5px;
+  color: var(--ash);
+  font-weight: 600;
+  text-align: center;
+}
+
+.diff .kinds b {
+  margin-left: 4px;
+  font-weight: 450;
+}
+
+.diff .kinds [aria-pressed='true'] {
+  background: var(--raised);
+  box-shadow: inset 0 1px #ffffff1f;
+  color: var(--bone);
 }
 
 .diff table {
@@ -11,7 +43,7 @@
 
 .diff th,
 .diff td {
-  padding: 7px 14px 7px 0;
+  padding: 7px 10px;
   border-top: 1px solid var(--line);
   color: var(--bone);
   font-weight: 400;
@@ -23,6 +55,54 @@
   color: var(--ash);
 }
 
+.diff th:first-child {
+  padding-left: 0;
+}
+
+/* Two values that disagree are filled alike. One that only its own side has is marked in the game's colour, beside a gap. */
+.diff td {
+  background: #ffffff0d;
+}
+
+.diff td:has(+ [data-none]),
+.diff [data-none] + td {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
 .diff [data-none] {
+  background: none;
   color: var(--slate);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .diff .kinds button {
+    min-height: 44px;
+  }
+}
+
+/* The count goes under its name, so that all four fit side by side. */
+@media (max-width: 640px) {
+  .diff .kinds {
+    width: auto;
+    gap: 2px;
+  }
+
+  .diff .kinds button {
+    flex: 1 1 auto;
+    padding: 4px;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  .diff .kinds b {
+    display: block;
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .diff th,
+  .diff td {
+    padding-inline: 7px;
+  }
 }

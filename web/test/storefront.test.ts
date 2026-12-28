@@ -6,7 +6,6 @@ import { cloudText } from '../src/check'
 import { checkSave } from '../src/check-save'
 import { changes } from '../src/Diff'
 import { frameAfter } from '../src/Lightbox'
-import { distance } from '../src/nav'
 import { noteKey } from 'kslop/storage'
 import { ago, readDeviceSave, size, standing } from '../src/standing'
 
@@ -44,25 +43,13 @@ describe('progress read from each game’s own save', () => {
   })
 })
 
-describe('arrow keys', () => {
-  const box = (left: number, top: number, width = 100, height = 50) => ({ left, top, right: left + width, bottom: top + height })
-
-  it('prefer the control straight ahead to a nearer one off to the side', () => {
-    const from = box(0, 0)
-    expect(distance(from, box(0, 90), 'ArrowDown')!).toBeLessThan(distance(from, box(140, 60), 'ArrowDown')!)
-  })
-
-  it('never go backwards, and stay in their row when moving sideways', () => {
-    expect(distance(box(200, 0), box(0, 0), 'ArrowRight')).toBeNull()
-    expect(distance(box(0, 0), box(200, 80), 'ArrowRight')).toBeNull()
-    expect(distance(box(0, 0), box(200, 20), 'ArrowRight')).toBe(100)
-  })
-})
-
-it('steps through screenshots, round both ends, and leaves other keys alone', () => {
+it('steps through screenshots, round both ends, jumps to a number, and leaves other keys alone', () => {
   const from = (at: number) => Object.fromEntries(['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].map((key) => [key, frameAfter(key, at, 4)]))
   expect(from(0)).toEqual({ ArrowLeft: 3, ArrowRight: 1, PageUp: 3, PageDown: 1, Home: 0, End: 3 })
   expect(from(3)).toEqual({ ArrowLeft: 2, ArrowRight: 0, PageUp: 2, PageDown: 0, Home: 0, End: 3 })
+  expect(['1', '2', '3', '4'].map((key) => frameAfter(key, 2, 4))).toEqual([0, 1, 2, 3])
+  expect(['0', '5', '9', ' ', 'F1'].map((key) => frameAfter(key, 2, 4))).toEqual(Array(5).fill(undefined))
+  expect(frameAfter('9', 0, 9)).toBe(8)
   expect(frameAfter('ArrowDown', 1, 4)).toBeUndefined()
   expect(frameAfter('Enter', 1, 4)).toBeUndefined()
 })

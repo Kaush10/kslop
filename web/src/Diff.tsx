@@ -1,5 +1,7 @@
 import type { Json } from 'kslop/contract'
+import { useLayoutEffect, useRef, useState } from 'react'
 import styles from './diff.css?inline'
+import { usingKeyboard } from './focus'
 
 /** One value the two copies do not share. A side that does not have it at all is undefined. */
 export interface Change {
@@ -109,6 +111,17 @@ export function changes(cloud: Json | undefined, device: Json | undefined): Chan
   return found
 }
 
+/** Which rows can be shown on their own, and how a table of nothing else is summed up. */
+const KINDS = {
+  all: ['All', ''],
+  changed: ['Changed', 'changed'],
+  cloud: ['Cloud only', 'only in the cloud'],
+  device: ['Device only', 'only on this device'],
+} as const
+type Kind = keyof typeof KINDS
+
+const kindOf = ({ cloud, device }: Change): Kind => (device === undefined ? 'cloud' : cloud === undefined ? 'device' : 'changed')
+
 const Value = ({ value }: { value: Json | undefined }) => {
   if (value === undefined) return <td data-none>Not there</td>
   const text = JSON.stringify(value)
@@ -117,20 +130,35 @@ const Value = ({ value }: { value: Json | undefined }) => {
 
 /** The values two copies of a save disagree on, side by side. */
 export function Diff({ cloud, device }: { cloud: Json; device: Json }) {
+  const [shown, setShown] = useState<Kind>('all')
+  const filter = useRef<HTMLDivElement>(null)
+  // A newer save takes this table away. The box around it stays, and keeps the focus.
+  useLayoutEffect(
+    () => () => {
+      if (filter.current?.contains(document.activeElement)) filter.current.closest<HTMLElement>('.diff')!.focus({ preventScroll: true, focusVisible: usingKeyboard })
+    },
+    [],
+  )
   const found = changes(cloud, device)
   const more = found.length > MOST_ROWS
   if (more) found.pop()
-  const onlyCloud = found.filter((change) => change.device === undefined).length
-  const onlyDevice = found.filter((change) => change.cloud === undefined).length
-  const both = found.length - onlyCloud - onlyDevice
-  const counts = [both && `${both} changed`, onlyCloud && `${onlyCloud} only in the cloud`, onlyDevice && `${onlyDevice} only on this device`]
+  const rows = (kind: Kind) => (kind === 'all' ? found : found.filter((change) => kindOf(change) === kind))
+  const kinds = (Object.keys(KINDS) as Kind[]).filter((kind) => rows(kind).length)
   return (
     <>
       <style>{styles}</style>
-      <p>
-        {more && `Showing the first ${MOST_ROWS} differences. `}
-        {found.length ? counts.filter(Boolean).join(', ') : 'Every value is the same. Only their order or the save version differs.'}
-      </p>
+      {more && <p>Showing the first {MOST_ROWS} differences.</p>}
+      {kinds.length > 2 ? (
+        <div className="kinds" ref={filter} role="group" aria-label="Show">
+          {kinds.map((kind) => (
+            <button key={kind} type="button" aria-pressed={kind === shown} onClick={() => setShown(kind)}>
+              {KINDS[kind][0]} <b>{rows(kind).length}</b>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p>{found.length ? `${found.length} ${KINDS[kindOf(found[0]!)][1]}` : 'Every value is the same. Only their order or the save version differs.'}</p>
+      )}
       {found.length > 0 && (
         <table>
           <thead>
@@ -141,7 +169,7 @@ export function Diff({ cloud, device }: { cloud: Json; device: Json }) {
             </tr>
           </thead>
           <tbody>
-            {found.map((change) => (
+            {rows(shown).map((change) => (
               <tr key={JSON.stringify(change.path)}>
                 <th scope="row">{change.path.join(' › ')}</th>
                 <Value value={change.cloud} />

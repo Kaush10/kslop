@@ -296,8 +296,9 @@ function DeleteAccount({ user }: { user: User }) {
   )
 }
 
-/** For a box these keys scroll. A controller's arrows cannot scroll it, so they move on. */
-const scrolls = (event: KeyboardEvent) => event.isTrusted && /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
+/** For a box these keys scroll while it has the focus itself. A controller's arrows cannot scroll it, so they move on. */
+const scrolls = (event: KeyboardEvent) =>
+  event.isTrusted && event.target === event.currentTarget && /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
 
 /** 16 blocks, like a memory card. */
 const Meter = ({ bytes }: { bytes: number }) => (
