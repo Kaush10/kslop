@@ -1,5 +1,5 @@
 import { createElement } from 'react'
-import type { Json } from 'kslop/contract'
+import { type Json, MAX_SAVE_BYTES } from 'kslop/contract'
 import { refresh } from './account'
 import { type Game, GAMES } from './catalog'
 import { fetchSave } from './cloud'
@@ -33,10 +33,17 @@ export const preferred = ({ cloud }: Standing): Side => (cloud ? 'cloud' : 'devi
 
 async function readPayload(game: Game, { device, cloud, verifiedCloudText }: Standing, side: Side): Promise<Json> {
   if (side === 'device') return JSON.parse(device!.text)
-  return verifiedCloudText ? JSON.parse(verifiedCloudText) : (await fetchSave(game.id, cloud?.etag)).payload
+  return verifiedCloudText ? JSON.parse(verifiedCloudText) : (await fetchSave(game.id, cloud!.etag)).payload
 }
 
-const pretty = (value: unknown) => JSON.stringify(value, null, 2)
+/** Spaced-out JSON is several times the size of the save in it. Anything past this is not worth reading. */
+export const MAX_FILE_BYTES = 16 * MAX_SAVE_BYTES
+
+function pretty(value: unknown) {
+  const text = JSON.stringify(value, null, 2)
+  // A UTF-16 code unit costs at most three UTF-8 bytes. Measure only files that might need compact JSON.
+  return text.length > MAX_FILE_BYTES / 3 && new Blob([text]).size > MAX_FILE_BYTES ? JSON.stringify(value) : text
+}
 
 /** The save itself as readable JSON, the same shape the game keeps. */
 export const readSave = async (game: Game, standing: Standing, side: Side) => pretty(await readPayload(game, standing, side))

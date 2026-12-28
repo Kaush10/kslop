@@ -4,7 +4,8 @@ import { currentUser, refresh } from '../src/account'
 import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
 import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
-import { navigate, paths } from '../src/router'
+import { readSave } from '../src/export'
+import { navigate, parse, paths } from '../src/router'
 import { allStandings, standing } from '../src/standing'
 import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from '../src/sync'
 
@@ -65,6 +66,15 @@ it('undoes only completed writes when the selected rides and ownership note do n
   expect(JSON.parse(files.get(key)!)).toMatchObject({ userId: 'previous', etag: null })
 })
 
+it('can reimport a Nightline ghost even when indentation alone takes it over the file limit', async () => {
+  const night = GAMES.find(({ id }) => id === 'nightline-90')!
+  const text = JSON.stringify({ best: { score: 12, replay: Array(86000).fill([0, 1, 2]) } })
+  files.set('nightline90', text)
+  const exported = await readSave(night, standing(night, guest), 'device')
+  const backup = await readBackup(night, new File([exported], 'nightline.json'))
+  expect(typeof backup !== 'string' && backup.text === text).toBe(true)
+})
+
 it('rejects a replay field used to bypass the limit outside the Nightline ghost', async () => {
   const save = { zenith: { awakened: true, replay: 'x'.repeat(256 * 1024) } }
   expect(await readBackup(game, new File([JSON.stringify(save)], 'save.json'))).toMatch(/too large/)
@@ -81,6 +91,34 @@ it('stops both an import and an upload when only the owner changed', async () =>
   expect(await importBackups([{ game, save: { forge: { act: 2 } }, bytes: 20, progress: null }], user, shown)).toBe(false)
   expect(send.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
   expect(files.get('cyberworlds.journey')).toBe(device.text)
+})
+
+it('does not relabel a newer schema when an upload of the same payload finishes late', async () => {
+  send.mockImplementation(async () => session())
+  await refresh()
+  const key = noteKey('cyberworlds.journey')
+  files.set('cyberworlds.journey', JSON.stringify(journey))
+  files.set(key, JSON.stringify({ userId: user.id, schemaVersion: 1 }))
+  const shown = standing(game, guest)
+  const newer = JSON.stringify({ userId: user.id, schemaVersion: 2 })
+  send.mockImplementationOnce(async () => {
+    files.set(key, newer)
+    return Response.json(cloud)
+  })
+  await uploadDevice(game, user, uploadBody(game, shown.device!)!, shown)
+  expect(files.get(key)).toBe(newer)
+})
+
+it('treats a deleted cloud copy as a change and drops the cached inspection', async () => {
+  send.mockImplementation(async () => session())
+  await refresh()
+  send.mockResolvedValueOnce(Response.json(cloud))
+  await fetchSave(game.id, cloud.etag)
+  send.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  expect(await restoreCloud(game, user, { ...standing(game, guest), cloud })).toBe(false)
+  expect(files.size).toBe(0)
+  send.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await expect(fetchSave(game.id, cloud.etag)).rejects.toThrow('Save changed')
 })
 
 it('rechecks a cached save before restore and discards a reply after leaving the inspector', async () => {
@@ -182,6 +220,11 @@ it('rejects an older read when a refresh lists a new version', async () => {
   await refresh()
   finish(Response.json({ ...cloud, etag: 'older' }))
   await expect(pending).rejects.toThrow('Save changed')
+})
+
+it('ignores inherited names in game links and save fragments', () => {
+  expect(parse(new URL(paths.home + 'games/constructor/', location.href))).toEqual({ view: 'home' })
+  expect(parse(new URL(paths.saves + '#__proto__', location.href))).toEqual({ view: 'saves', game: undefined })
 })
 
 it('cancels a queued view transition when the player stays on the current page', () => {

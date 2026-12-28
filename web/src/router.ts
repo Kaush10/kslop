@@ -1,7 +1,6 @@
-import type { GameId } from 'kslop/contract'
 import { flushSync } from 'react-dom'
 import { useSyncExternalStore } from 'react'
-import { type Game, GAMES_BY_ID } from './catalog'
+import { type Game, GAMES } from './catalog'
 import { load } from './load'
 
 export type Route =
@@ -25,9 +24,9 @@ export const paths = {
 /** Addresses come from links and typing. Anything unknown is the storefront. */
 export function parse({ pathname, hash }: Pick<URL, 'pathname' | 'hash'>): Route {
   const [first, second] = pathname.slice(BASE.length).split('/')
-  if (first === 'saves') return { view: 'saves', game: GAMES_BY_ID[hash.slice(1) as GameId] }
+  if (first === 'saves') return { view: 'saves', game: GAMES.find(({ id }) => id === hash.slice(1)) }
   if (first === 'support') return { view: 'support' }
-  const game = first === 'games' ? GAMES_BY_ID[second as GameId] : undefined
+  const game = first === 'games' ? GAMES.find(({ id }) => id === second) : undefined
   return game ? { view: 'game', game } : { view: 'home' }
 }
 

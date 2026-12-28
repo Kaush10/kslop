@@ -2,6 +2,9 @@
 
 export const API_BASE = 'https://kslop-api.kaushrajesh.com'
 
+/** The largest request body `PUT /api/saves/:gameId` takes. */
+export const MAX_SAVE_BYTES = 256 * 1024
+
 export const GAME_IDS = ['nightline-90', 'cyberworlds', 'fuhdev', 'wirt-dash'] as const
 export type GameId = (typeof GAME_IDS)[number]
 
