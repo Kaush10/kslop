@@ -5,6 +5,7 @@ import { readBundle } from '../src/BundlePanel'
 import { GAMES } from '../src/catalog'
 import { deleteAccount, deleteSave, fetchSave, putSave, signOut } from '../src/cloud'
 import { readSave } from '../src/export'
+import { against } from '../src/import-ui'
 import { navigate, parse, paths } from '../src/router'
 import { allStandings, standing } from '../src/standing'
 import { type Backup, importBackups, readBackup, restoreCloud, uploadBody, uploadDevice } from '../src/sync'
@@ -78,6 +79,38 @@ it('can reimport a Nightline ghost even when indentation alone takes it over the
 it('rejects a replay field used to bypass the limit outside the Nightline ghost', async () => {
   const save = { zenith: { awakened: true, replay: 'x'.repeat(256 * 1024) } }
   expect(await readBackup(game, new File([JSON.stringify(save)], 'save.json'))).toMatch(/too large/)
+})
+
+it('calls a save in a file newer or older only when a time in the file proves it', async () => {
+  const night = GAMES.find(({ id }) => id === 'nightline-90')!
+  const best = { score: 900 }
+  const [here, elsewhere] = [{ credits: 10 }, { credits: 20 }]
+  files.set('nightline90', JSON.stringify({ volume: 1, best: { ...best, replay: [1] }, career: here }))
+  const stands = async (career: object, savedAt: unknown, exportedAt?: number) => {
+    const content = { ...(exportedAt && { exportedAt: new Date(exportedAt).toISOString() }), saves: { 'nightline-90': { source: 'cloud', savedAt, save: { best, career } } } }
+    const bundle = await readBundle(new File([JSON.stringify(content)], 'saves.json'))
+    if (typeof bundle === 'string') throw new Error(bundle)
+    const read = bundle.entries[0]!.read as Backup
+    return against(read, standing(night, guest).device!, bundle.exportedAt ?? undefined).status
+  }
+  // Nothing here says when this device saved.
+  expect(await stands(elsewhere, 3000)).toBe('Differs from this device')
+
+  files.set(noteKey('nightline90'), JSON.stringify({ userId: null, etag: null, sent: null, deferred: null, savedAt: 2000, schemaVersion: 2 }))
+  expect(await stands(elsewhere, 3000)).toBe('Newer than this device')
+  expect(await stands(elsewhere, 1000)).toBe('Older than this device')
+  // Settings and the ghost never sync, so they do not count.
+  expect(await stands(here, 1000)).toBe('Same progress as here')
+
+  // A file from before saves had a time. One made earlier than the save here cannot have a newer one, and a later one can have either.
+  expect(await stands(elsewhere, undefined, 1000)).toBe('Older than this device')
+  expect(await stands(elsewhere, undefined, 3000)).toBe('Differs from this device')
+  for (const savedAt of [null, '3000']) expect(await stands(elsewhere, savedAt)).toBe('Differs from this device')
+})
+
+it('shows a file entry that is not a save beside the ones that are', async () => {
+  const bundle = await readBundle(new File([JSON.stringify({ saves: { cyberworlds: { source: 'device', save: journey }, fuhdev: null } })], 'saves.json'))
+  expect(bundle).toMatchObject({ entries: [{ read: { save: journey } }, { read: 'This is not a Fuh You Dev Tycoon save.' }] })
 })
 
 it('stops both an import and an upload when only the owner changed', async () => {

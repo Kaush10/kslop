@@ -101,7 +101,9 @@ test('an import over a save asks first, keeps this device’s settings and leave
   await open(page, 'nightline-90')
 
   await choose(page, progress(2))
-  await expect(page.getByRole('region', { name: 'Save to import' })).toContainText('Replaces the save on this device: 3 of 48 stars')
+  const review = page.getByRole('region', { name: 'Save to import' })
+  for (const words of ['Differs from this device', 'Imports as version 2.', 'Replaces the save on this device: 3 of 48 stars', 'The cloud save stays as it is.'])
+    await expect(review).toContainText(words)
   await button(page, 'Import save').click()
   const confirm = page.getByRole('dialog', { name: 'Replace the NIGHTLINE 90 save on this device?' })
   await expect(confirm).toContainText('2 of 48 stars')
@@ -335,9 +337,10 @@ test('every save goes into one file, each marked with the copy it is', async ({ 
   const { exportedAt, saves } = JSON.parse(file.text)
   expect(Math.abs(Date.now() - Date.parse(exportedAt))).toBeLessThan(60_000)
   expect(saves).toEqual({
-    'nightline-90': { source: 'cloud', save: progress(1) },
-    cyberworlds: { source: 'cloud', save: { zenith: { awakened: true } } },
-    fuhdev: { source: 'device', save: { 'fuhdev.ride.v1': { route: 4 } } },
+    'nightline-90': { source: 'cloud', savedAt: expect.any(Number), save: progress(1) },
+    cyberworlds: { source: 'cloud', savedAt: expect.any(Number), save: { zenith: { awakened: true } } },
+    // Nothing on this device says when.
+    fuhdev: { source: 'device', savedAt: null, save: { 'fuhdev.ride.v1': { route: 4 } } },
   })
   await expect(page.getByRole('status')).toHaveText('Exported NIGHTLINE 90 (cloud), Cyberworlds (cloud), Fuh You Dev Tycoon (device).')
   await expectNoSidewaysScroll(page)
@@ -495,11 +498,14 @@ test('only the chosen games are imported, and replacing a save asks first', asyn
     cyberworlds: { source: 'device', save: JOURNEY },
     fuhdev: { source: 'device', save: RIDE },
   }))
-  await expect(incoming(page)).toContainText('Cloud saves stay as they are.')
+  await expect(pick(page, 'NIGHTLINE 90')).toContainText('Cloud save stays as it is')
   await expect(pick(page, 'NIGHTLINE 90')).toContainText('Replaces 3 of 48 stars')
+  await expect(pick(page, 'Cyberworlds')).toContainText('No cloud save yet')
+  await expect(pick(page, 'Fuh You Dev Tycoon')).toContainText('Nothing is replaced')
 
   await pick(page, 'Cyberworlds').click()
   await expect(pick(page, 'Cyberworlds')).not.toBeChecked()
+  await expect(pick(page, 'Cyberworlds')).toContainText('Keeps 1 of 7 worlds')
   await button(page, 'Import 2 saves').click()
   const confirm = page.getByRole('dialog', { name: 'Replace the NIGHTLINE 90 save on this device?' })
   await expect(confirm).toContainText('NIGHTLINE 90 (3 of 48 stars')
@@ -527,6 +533,39 @@ test('only the chosen games are imported, and replacing a save asks first', asyn
   // The next launch asks, and replaces neither copy by itself.
   expect(await play(page, 'nightline-90', 'nightline90')).toBe('conflict')
   expect((await getSave(page, 'nightline-90'))!.payload).toEqual(progress(1))
+})
+
+test('each game in a file says how it stands against this device, and nothing about a cloud nobody is signed in to', async ({ page }) => {
+  await page.goto(STORE)
+  const [before, now, after] = [1, 2, 3].map((day) => Date.UTC(2026, 11, day)) as [number, number, number]
+  const saved = (key: string, schemaVersion: number) => keep(page, `kslop.sync.${key}`, { userId: null, etag: null, sent: null, deferred: null, savedAt: now, schemaVersion })
+  await keep(page, 'nightline90', DEVICE)
+  await saved('nightline90', 1)
+  await keep(page, 'cyberworlds.journey', JOURNEY)
+  await saved('cyberworlds.journey', 1)
+  await keep(page, 'fuhdev.ride.v1', { route: 4 })
+  await saved('fuhdev.ride.v1', 8)
+  await open(page, 'nightline-90')
+  await chooseBundle(page, bundleOf({
+    // The cloud never has the settings or the ghost, so it is the same save without them.
+    'nightline-90': { source: 'cloud', savedAt: before, save: progress(3) },
+    cyberworlds: { source: 'cloud', savedAt: before, save: { zenith: { awakened: true } } },
+    fuhdev: { source: 'device', savedAt: after, save: { 'fuhdev.ride.v1': { route: 6 } } },
+    'wirt-dash': { source: 'device', savedAt: after, save: { best: { 1: 41.2 } } },
+  }))
+  for (const [name, stands, version, impact] of [
+    ['NIGHTLINE 90', 'Same progress as here', 'Imports as version 2, over version 1', 'Replaces 3 of 48 stars'],
+    ['Cyberworlds', 'Older than this device', 'Imports as version 1', 'Replaces 2 of 7 worlds'],
+    ['Fuh You Dev Tycoon', 'Newer than this device', 'Imports as version 8', 'Replaces Line 5 of 10'],
+    ['Wirt Dash', 'No save on this device yet', 'Imports as version 3', 'Nothing is replaced'],
+  ] as const) {
+    for (const text of [stands, version, impact]) await expect(pick(page, name)).toContainText(text)
+    await expect(pick(page, name)).not.toContainText(/cloud save/i)
+  }
+  await expectNoSidewaysScroll(page)
+  // From the first game to the key with the focus, all of it is on the screen, even on a phone.
+  await expect(button(page, 'Import 4 saves')).toBeInViewport({ ratio: 1 })
+  await expect(pick(page, 'NIGHTLINE 90')).toBeInViewport({ ratio: 1 })
 })
 
 test('a file with every save, imported signed out, leaves a save with the player it was kept for', async ({ page }) => {
@@ -580,6 +619,12 @@ test('one bad save in a file is shown with the reason, and the others can still 
   await expect(pick(page, 'Wirt Dash')).toBeDisabled()
   await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
   await expect(pick(page, 'Wirt Dash')).toContainText('This is not a Wirt Dash save.')
+  // The arrows stop there for the reason, and choosing it does nothing.
+  await button(page, 'Import 1 save').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(pick(page, 'Wirt Dash')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
   await button(page, 'Import 1 save').click()
   await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
   expect(await stored(page, 'night-shift.set.3')).toBeNull()
@@ -703,6 +748,64 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90.')
   await expect(button(page, 'Import bundle')).toBeFocused()
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+})
+
+test('Escape closes the file being reviewed from anywhere on the page, one at a time, before it leaves', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await page.goto(STORE)
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  const single = page.getByRole('region', { name: 'Save to import' })
+  const both = async () => {
+    await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY } }))
+    await expect(button(page, 'Import 2 saves')).toBeFocused()
+    await choose(page, progress(2))
+    await expect(button(page, 'Import save')).toBeFocused()
+  }
+
+  // The one with the focus goes first.
+  await both()
+  await page.keyboard.press('Escape')
+  await expect(single).toHaveCount(0)
+  await expect(button(page, 'Import JSON')).toBeFocused()
+  await expect(incoming(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(incoming(page)).toHaveCount(0)
+  await expect(button(page, 'Import bundle')).toBeFocused()
+
+  // A click on the words leaves the focus on nothing. The first key after it brings the ring back.
+  await both()
+  await incoming(page).getByText('Choose what to import').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator(':focus')).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Escape')
+  await expect(single.or(incoming(page))).toHaveCount(0)
+  await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+
+  // Held down, it closes the question and not the file behind it.
+  await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) } }))
+  await button(page, 'Import 1 save').press('Enter')
+  await expect(button(page, 'Keep it')).toBeFocused()
+  await page.keyboard.down('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.keyboard.down('Escape')
+  await page.keyboard.up('Escape')
+  await expect(button(page, 'Import 1 save')).toBeFocused()
+
+  // Home and End reach the ends of the list, as they do elsewhere.
+  await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'cloud', save: progress(1) }, cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
+  await expect(button(page, 'Import 3 saves')).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(pick(page, 'Fuh You Dev Tycoon')).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(pick(page, 'NIGHTLINE 90')).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(pick(page, 'Fuh You Dev Tycoon')).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(incoming(page)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(STORE)
 })
 
 test('the Library follows an import, a restore and a delete, whatever the last session said', async ({ page }) => {

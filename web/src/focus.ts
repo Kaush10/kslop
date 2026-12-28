@@ -37,8 +37,11 @@ export const preloadNav = () =>
         }))
 
 export function listenForKeys(onBack: () => void, onHelp: () => void): () => void {
-  const onKey = (event: KeyboardEvent) => {
+  // Ahead of whatever answers the key, which may move the focus.
+  const onAnyKey = () => {
     usingKeyboard = true
+  }
+  const onKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
     const { key, target } = event
     if (!(target instanceof Element) || target.matches('input, textarea, select') || (target instanceof HTMLElement && target.isContentEditable)) return
@@ -69,11 +72,13 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
     usingKeyboard = false
   }
   addEventListener('focusin', discard)
+  addEventListener('keydown', onAnyKey, true)
   addEventListener('keydown', onKey)
   addEventListener('pointerdown', onPointer)
   return () => {
     discard()
     removeEventListener('focusin', discard)
+    removeEventListener('keydown', onAnyKey, true)
     removeEventListener('keydown', onKey)
     removeEventListener('pointerdown', onPointer)
   }

@@ -574,6 +574,48 @@ test.describe('the keyboard', () => {
     await expect(play).toBeHidden()
   })
 
+  test('the bar along the bottom has the keys of the page it is on, in one row on the narrowest screen that shows it', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    const hints = page.locator('.legend > :visible')
+    const shows = async (...words: string[]) => {
+      // A hint can hold words for more than one place, so this reads what is drawn.
+      await expect.poll(async () => (await hints.allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim())).toEqual(['? Shortcuts', ...words])
+      const boxes = await hints.evaluateAll((nodes) => nodes.map((node) => [node.getBoundingClientRect(), node.scrollWidth - node.clientWidth] as const))
+      for (const [index, [box, over]] of boxes.entries()) {
+        expect(over).toBeLessThanOrEqual(0)
+        expect(box.height).toBeLessThan(30)
+        if (index) expect(box.left).toBeGreaterThan(boxes[index - 1]![0].right)
+      }
+      expect(boxes.at(-1)![0].right).toBeLessThan(1024)
+    }
+    const move = '← → ↑ ↓ Move'
+    const turn = '1–4 / LB RB Switch'
+    await openLibrary(page)
+    await shows(move, 'Enter Open', turn)
+    await page.keyboard.press('1')
+    await shows('P Play', move, 'Enter Details', turn)
+    const enter = page.locator('.legend .enter')
+    const before = await enter.boundingBox()
+    await page.keyboard.press('ArrowUp')
+    await expect(page.locator('.hero .play')).toBeFocused()
+    await shows('P Play', move, 'Enter Open', turn)
+    expect(await enter.boundingBox()).toEqual(before)
+    await page.keyboard.press('ArrowRight')
+    await shows('P Play', move, 'Enter Details', turn)
+
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(`${STORE}games/nightline-90/`)
+    await shows('P Play', 'PgUp PgDn / LB RB Prev/Next', 'Esc / B Back')
+    await page.keyboard.press('PageDown')
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    await shows('PgUp PgDn / LB RB Prev/Next', 'Esc / B Back')
+
+    for (const name of ['Saves', 'Support']) {
+      await page.getByRole('navigation').getByRole('link', { name }).click()
+      await shows(move, 'Enter Select', 'Esc / B Back')
+    }
+  })
+
   test('a row on Saves opens to the right and is there to come back to', async ({ page }) => {
     await openSaves(page, '#nightline-90')
     await slot(page, 'NIGHTLINE 90').focus()
@@ -686,7 +728,7 @@ test.describe('the shortcuts sheet', () => {
     await expect(sheet(page)).toBeVisible()
     await expect(sheet(page).getByRole('button', { name: 'Close' })).toBeFocused()
     await expect(sheet(page).getByRole('row')).toHaveText(
-      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1234LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
+      ['ActionKeyboardGamepad', 'Move←→↑↓D-padLeft stick', 'First or last in a rowHomeEndNone', 'Switch game in Library1–4LBRB', 'Switch game on its pagePgUpPgDnLBRB', 'Switch full-screen picture←→LBRB', 'Jump to full-screen picture1–9HomeEndNone', 'Play the game in focusPX', 'Open or chooseEnterA', 'Go back or closeEscB', 'Show shortcuts?Menu'],
     )
     await expectNoSidewaysScroll(page)
     expect(await sheet(page).evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
@@ -1106,6 +1148,66 @@ test.describe('a controller', () => {
     await page.getByRole('link', { name: 'Previous game' }).click()
     await expect(page).toHaveURL(`${STORE}games/wirt-dash/`)
     await expect(shown).toHaveText('Touch')
+  })
+
+  test('a file with every save is reviewed, confirmed and put away from the controller', async ({ page }) => {
+    const [UP, LEFT] = [12, 14]
+    const journey = (...worlds: string[]) => Object.fromEntries(worlds.map((world) => [world, { awakened: true }]))
+    await openLibrary(page)
+    await keep(page, { 'cyberworlds.journey': journey('zenith') })
+    await openSaves(page, '#cyberworlds')
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    const pick = (name: string) => page.getByRole('checkbox', { name })
+    const choose = async () => {
+      const saves = {
+        cyberworlds: { source: 'device', save: journey('zenith', 'forge') },
+        fuhdev: { source: 'device', save: { 'fuhdev.ride.v1': { route: 4 } } },
+      }
+      await page.getByLabel('File with every save').setInputFiles({ name: 'saves.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ saves })) })
+      await expect(button('Import 2 saves')).toBeFocused()
+    }
+
+    // B puts the file away from inside it, and from the bar at the top, before it leaves the page.
+    await choose()
+    await press(page, UP)
+    await expect(pick('Fuh You Dev Tycoon')).toBeFocused()
+    await press(page, B)
+    await expect(button('Import bundle')).toBeFocused()
+    await expect(button('Import bundle')).toHaveCSS('outline-style', 'solid')
+    await choose()
+    await page.getByRole('navigation').getByRole('link', { name: 'Saves' }).focus()
+    await press(page, B)
+    await expect(page.getByRole('region', { name: 'Saves to import' })).toHaveCount(0)
+    await expect(button('Import bundle')).toBeFocused()
+    await expect(page).toHaveURL(`${STORE}saves/#cyberworlds`)
+
+    await choose()
+    await press(page, UP)
+    await press(page, A)
+    await expect(pick('Fuh You Dev Tycoon')).not.toBeChecked()
+    await press(page, DOWN)
+    await expect(button('Cancel')).toBeFocused()
+    await press(page, RIGHT)
+    await expect(button('Import 1 save')).toBeFocused()
+    await press(page, A)
+    await expect(button('Keep it')).toBeFocused()
+    await press(page, RIGHT)
+    await expect(button('Replace save')).toBeFocused()
+    // B answers no, and leaves the file up.
+    await press(page, B)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(button('Import 1 save')).toBeFocused()
+    await press(page, LEFT)
+    await expect(button('Cancel')).toBeFocused()
+    await press(page, RIGHT)
+    await press(page, A)
+    await press(page, RIGHT)
+    await press(page, A)
+    await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+    await expect(button('Import bundle')).toBeFocused()
+    expect(await page.evaluate(() => [localStorage.getItem('cyberworlds.journey'), localStorage.getItem('fuhdev.ride.v1')])).toEqual([JSON.stringify(journey('zenith', 'forge')), null])
   })
 
   test('Menu toggles the shortcuts and B or Close returns focus to the game', async ({ page }) => {

@@ -1,18 +1,17 @@
 import type { User } from 'kslop/contract'
-import { isRecord } from 'kslop/progress'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { type Game, GAMES, GAMES_BY_ID } from './catalog'
 import { MAX_FILE_BYTES, type Side } from './export'
-import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
+import { against, FOREVER, ImportKeys, Incoming, type Question, summary, versionOf } from './import-ui'
 import type { Standings } from './standing'
-import { type Backup, bundled, check, type Fields, importBackups, NOT_JSON, parse, tooLarge } from './sync'
-import { When } from './ui'
+import { type Backup, bundled, checkEntry, type Fields, importBackups, NOT_JSON, parse, tooLarge } from './sync'
+import { Light, When } from './ui'
 
 /** What Export all saves puts in a file. A save that cannot be imported has the reason in its place. */
 export interface Bundle {
   name: string
   exportedAt: number | null
-  entries: { game: Game; source: Side; read: Backup | string }[]
+  entries: { game: Game; source: Side | undefined; read: Backup | string }[]
 }
 
 const NOT_A_BUNDLE = 'This is not a file from Export all saves. A single game’s save goes in with Import JSON, under that game.'
@@ -41,10 +40,9 @@ export async function readBundle(file: File): Promise<Bundle | string> {
     const game = GAMES[i]!
     if (!Object.hasOwn(saves, game.id)) continue
     const entry = saves[game.id]
-    const { source, save } = isRecord(entry) ? entry : {}
-    const read = check(game, source === 'cloud' || source === 'device' ? save : null)
+    const read = checkEntry(game, entry)
     if (read && typeof read !== 'string') valid = true
-    entries.push({ game, source: source as Side, read: read ?? `This is not a ${game.name} save.` })
+    entries.push({ game, source: (entry as { source?: Side } | null)?.source, read: read ?? `This is not a ${game.name} save.` })
   }
   if (!valid) return entries.map(({ read }) => read).join(' ')
   return { name: file.name, exportedAt: time, entries }
@@ -62,6 +60,15 @@ interface Props {
 /** Which of the saves in a file to import, and what each would replace. */
 export function BundlePanel({ bundle: { name, exportedAt, entries }, user, standings, onCancel, onImport }: Props) {
   const [skipped, setSkipped] = useState<Game[]>([])
+  const lights = useMemo(
+    () =>
+      entries.map(({ game, read }) => {
+        const { device } = standings[game.id]
+        if (typeof read === 'string') return
+        return device ? against(read, device, exportedAt ?? undefined) : ({ light: 'off', status: 'No save on this device yet' } as const)
+      }),
+    [entries, exportedAt, standings],
+  )
   const chosen = entries.flatMap(({ read }) => (typeof read === 'string' || skipped.includes(read.game) ? [] : [read]))
 
   function bringIn() {
@@ -91,18 +98,15 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
       <div>
         <strong>Choose what to import</strong>
         <p className="file">{name}</p>
-        <p>
-          {exportedAt !== null && (
-            <>
-              Exported <When time={exportedAt} />.{' '}
-            </>
-          )}
-          {entries.some(({ game }) => standings[game.id].cloud) && 'Cloud saves stay as they are.'}
-        </p>
+        {exportedAt !== null && (
+          <p>
+            Exported <When time={exportedAt} />.
+          </p>
+        )}
       </div>
-      <ul className="picks">
-        {entries.map(({ game, source, read }) => {
-          const { device } = standings[game.id]
+      <ul className="picks" data-group>
+        {entries.map(({ game, source, read }, index) => {
+          const { cloud, device } = standings[game.id]
           const bad = typeof read === 'string'
           const on = !bad && !skipped.includes(game)
           return (
@@ -111,12 +115,26 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
                 type="button"
                 role="checkbox"
                 aria-checked={on}
-                disabled={bad}
-                onClick={() => setSkipped(on ? [...skipped, game] : skipped.filter((other) => other !== game))}
+                aria-disabled={bad || undefined}
+                onClick={() => bad || setSkipped(on ? [...skipped, game] : skipped.filter((other) => other !== game))}
               >
-                <strong>{game.name}</strong>
-                <span>{bad ? read : `${summary(read)} (${source})`}</span>
-                {!bad && <span>{device ? `Replaces ${summary(device)}` : 'No save on this device yet'}</span>}
+                <span>
+                  <strong>{game.name}</strong>
+                  {lights[index] && <Light standing={lights[index]} />}
+                </span>
+                {bad ? (
+                  <span>{read}</span>
+                ) : (
+                  <>
+                    <span>
+                      {summary(read)} ({source})<small>{versionOf(game, device)}</small>
+                    </span>
+                    <span>
+                      {device ? `${on ? 'Replaces' : 'Keeps'} ${summary(device)}` : 'Nothing is replaced'}
+                      {user && <small>{cloud ? 'Cloud save stays as it is' : 'No cloud save yet'}</small>}
+                    </span>
+                  </>
+                )}
               </button>
             </li>
           )

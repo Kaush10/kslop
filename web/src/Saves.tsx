@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, type Ref, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
@@ -10,7 +10,7 @@ import { cloudText } from './check'
 import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut } from './cloud'
 import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { focusOn, usingKeyboard } from './focus'
-import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
+import { against, FOREVER, ImportKeys, Incoming, type Question, summary, versionOf } from './import-ui'
 import google from './logos/google.svg'
 import { leaving } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
@@ -142,7 +142,7 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
   function cancel() {
     setIncoming(undefined)
     setNotice(undefined)
-    importKey.current!.focus()
+    focusBack(importKey)
   }
 
   return (
@@ -375,6 +375,9 @@ function useActions(rest: () => HTMLElement) {
   const dialog = question && <Confirm key={question.id} question={question} onClose={() => setQuestion((current) => (current === question ? undefined : current))} />
   return { notice, setNotice, start, dialog, selection }
 }
+
+/** Safari would otherwise ring it after a tap. */
+const focusBack = (key: RefObject<HTMLButtonElement | null>) => key.current!.focus({ focusVisible: usingKeyboard })
 
 /** An import key, with the file picker it opens. */
 function FileKey({ keyRef, label, onChoose, children }: { keyRef: Ref<HTMLButtonElement>; label: string; onChoose(file: File): Promise<void>; children: string }) {
@@ -631,9 +634,10 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   function cancelImport() {
     setBackup(undefined)
     setNotice(undefined)
-    importKey.current!.focus()
+    focusBack(importKey)
   }
 
+  const incoming = useMemo(() => backup && device && against(backup, device), [backup, device])
   const apart = user && !standing.verifiedCloudText
   const canUpload = apart && device && cloudText(game, device)
   const canRestore = apart && cloud
@@ -689,7 +693,13 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           <div>
             <strong>{summary(backup)}</strong>
             <p className="file">{backup.name}</p>
+            {incoming && (
+              <p>
+                <Light standing={incoming} />
+              </p>
+            )}
             <p>
+              {versionOf(game, device)}.{' '}
               {device ? `Replaces the save on this device: ${summary(device)}.` : 'There is no save on this device yet.'}
               {cloud && ' The cloud save stays as it is.'}
               {backup.bundled && ` Only the ${game.name} save is taken from this file.`}
