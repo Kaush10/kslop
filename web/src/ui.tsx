@@ -78,7 +78,7 @@ export const Hero = ({ game, active }: { game: Game; active: boolean }) => (
   />
 )
 
-export const Light = ({ standing: { light, status } }: { standing: Pick<Standing, 'light' | 'status'> }) => (
+export const Light = ({ standing: { light, status } }: { standing: Pick<Standing, 'light'> & { status: ReactNode } }) => (
   <span className="light" data-light={light}>
     {status}
   </span>

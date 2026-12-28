@@ -833,6 +833,31 @@ test.describe('the shortcuts sheet', () => {
     expect(chunks).toHaveLength(1)
   })
 
+  test('shows the whole ring round Close, whether or not every row fits', async ({ page, isMobile }) => {
+    test.skip(isMobile, 'sets its own sizes')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    for (const [width, height, fits] of [[320, 568, false], [320, 600, true], [390, 600, true], [390, 760, false], [1440, 540, false], [1440, 600, true], [1440, 720, true]] as const) {
+      await page.setViewportSize({ width, height })
+      // The sheet keeps its scroll between openings, so each size starts on a new page.
+      await openLibrary(page)
+      await page.keyboard.press('?')
+      const close = sheet(page).getByRole('button', { name: 'Close' })
+      await expect(close).toBeFocused()
+      await expect(close).toHaveCSS('outline-style', 'solid')
+      expect(await close.evaluate((key) => {
+        const box = key.closest('dialog')!
+        const { outlineWidth, outlineOffset } = getComputedStyle(key)
+        const ring = parseFloat(outlineWidth) + parseFloat(outlineOffset)
+        const [inner, outer] = [key.getBoundingClientRect(), box.getBoundingClientRect()]
+        return {
+          fits: box.scrollHeight === box.clientHeight,
+          wide: box.scrollWidth - box.clientWidth,
+          whole: inner.bottom + ring <= outer.bottom && inner.left - ring >= outer.left && inner.right + ring <= outer.right,
+        }
+      }), `at ${width}x${height}`).toEqual({ fits, wide: 0, whole: true })
+    }
+  })
+
   test('stays shut over another dialog and while someone is typing', async ({ page }) => {
     await signIn(page, newName())
     await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
@@ -1143,6 +1168,51 @@ test.describe('a controller', () => {
     await expect(page.getByRole('tab', { selected: true })).toBeFocused()
   })
 
+  test('B puts the comparison away from its filter before it leaves Saves', async ({ page }) => {
+    await signIn(page, newName())
+    await agree(page, 'nightline-90', 'nightline90', { career: { credits: 1 } })
+    await keep(page, { nightline90: { career: { credits: 2 }, day: 4 } })
+    await openSaves(page, '#nightline-90')
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const diff = page.getByRole('region', { name: 'What differs' })
+    await page.getByRole('button', { name: 'See changes' }).focus()
+    await press(page, A)
+    await expect(diff.getByRole('table')).toBeVisible()
+    await press(page, DOWN)
+    await press(page, RIGHT)
+    await expect(diff.getByRole('button', { name: 'Changed 1' })).toBeFocused()
+    await press(page, B)
+    await expect(diff).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'See changes' })).toBeFocused()
+    await expect(page.getByRole('button', { name: 'See changes' })).toHaveCSS('outline-style', 'solid')
+    await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
+    await press(page, B)
+    await expect(page).toHaveURL(STORE)
+  })
+
+  test('goes from PLAY to the save on its own page, and B comes back to the key that led there', async ({ page }) => {
+    await page.goto(STORE)
+    await keep(page, { 'cyberworlds.journey': { zenith: { awakened: true } } })
+    await page.goto(`${STORE}games/cyberworlds/`)
+    await expect(page.getByRole('button', { name: 'Export save' })).toBeEnabled()
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const manage = page.getByRole('link', { name: 'Manage save' })
+    await press(page, RIGHT)
+    await expect(page.locator('.playbar .play')).toBeFocused()
+    await press(page, RIGHT)
+    await press(page, RIGHT)
+    await expect(manage).toBeFocused()
+    await press(page, A)
+    await expect(page).toHaveURL(`${STORE}saves/#cyberworlds`)
+    await expect(page.locator('.slot').filter({ hasText: 'Cyberworlds' })).toBeFocused()
+    await expect(page.locator('.slot').filter({ hasText: 'Cyberworlds' })).toHaveAttribute('aria-expanded', 'true')
+    await press(page, B)
+    await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+    await expect(manage).toBeFocused()
+  })
+
   test('the shoulders go round the games in the Library, and do nothing under a dialog', async ({ page }) => {
     const [LB, RB, UP] = [4, 5, 12]
     await openLibrary(page)
@@ -1284,8 +1354,19 @@ test.describe('a controller', () => {
     await expect(button('Import bundle')).toBeFocused()
     await expect(page).toHaveURL(`${STORE}saves/#cyberworlds`)
 
+    // Above the first game, one key clears them all and brings them all back.
     await choose()
-    await press(page, UP)
+    for (let i = 0; i < 3; i++) await press(page, UP)
+    await expect(button('Clear')).toBeFocused()
+    await press(page, A)
+    await expect(button('Select all')).toBeFocused()
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(0)
+    await press(page, A)
+    await expect(button('Clear')).toBeFocused()
+    await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(2)
+    await press(page, DOWN)
+    await expect(pick('Cyberworlds')).toBeFocused()
+    await press(page, DOWN)
     await press(page, A)
     await expect(pick('Fuh You Dev Tycoon')).not.toBeChecked()
     await press(page, DOWN)

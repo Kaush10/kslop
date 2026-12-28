@@ -62,7 +62,9 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
       }),
     [entries, standings],
   )
-  const chosen = entries.flatMap(({ read }) => (typeof read === 'string' || skipped.includes(read.game) ? [] : [read]))
+  const good = entries.flatMap(({ read }) => (typeof read === 'string' ? [] : [read]))
+  const chosen = good.filter(({ game }) => !skipped.includes(game))
+  const every = chosen.length === good.length
 
   function bringIn() {
     const lost = chosen.filter(({ game }) => standings[game.id].device)
@@ -101,6 +103,11 @@ export function BundlePanel({ bundle: { name, exportedAt, entries }, user, stand
           <p>
             Exported <When time={exportedAt} />.
           </p>
+        )}
+        {good.length > 1 && (
+          <button className="every" type="button" onClick={() => setSkipped(every ? good.map(({ game }) => game) : [])}>
+            {every ? 'Clear' : 'Select all'}
+          </button>
         )}
       </div>
       <ul className="picks" data-group>

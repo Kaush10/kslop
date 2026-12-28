@@ -36,6 +36,21 @@ export function against({ game, text, save, savedAt, exportedAt }: Backup, devic
   return { light: 'warn', status: `${by > 0 ? 'Newer than' : by < 0 ? 'Older than' : 'Differs from'} this device` }
 }
 
+/** Answers keys for one part of the page. The part with the focus goes first, then the others in the order they appeared. */
+export function useKeys(part: () => HTMLElement, answer: (event: KeyboardEvent) => void) {
+  const onKey = useEffectEvent(answer)
+  useLayoutEffect(() => {
+    const node = part()
+    // One that answers prevents the default, which stops the rest.
+    node.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      node.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [])
+}
+
 /** What a file holds, before any of it is on this device. */
 export function Incoming({ label, action, onCancel, onImport, disabled, children }: {
   label: string
@@ -46,22 +61,14 @@ export function Incoming({ label, action, onCancel, onImport, disabled, children
   children: ReactNode
 }) {
   const strip = useRef<HTMLElement>(null)
-  const onKey = useEffectEvent((event: KeyboardEvent) => {
+  useKeys(() => strip.current!, (event) => {
     if (event.key !== 'Escape' || event.repeat || !shortcut(event) || document.querySelector('dialog[open]')) return
     event.preventDefault()
     onCancel()
   })
   useLayoutEffect(() => {
-    const node = strip.current!
-    // Focused review first. Elsewhere, keep the same order even as either review updates.
-    node.addEventListener('keydown', onKey)
-    document.addEventListener('keydown', onKey)
     // Its key at the bottom takes focus. On a phone that alone leaves the first games above the screen.
-    node.scrollIntoView({ block: 'nearest' })
-    return () => {
-      node.removeEventListener('keydown', onKey)
-      document.removeEventListener('keydown', onKey)
-    }
+    strip.current!.scrollIntoView({ block: 'nearest' })
   }, [])
   return (
     <section className="strip" aria-label={label} ref={strip}>

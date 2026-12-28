@@ -47,8 +47,8 @@
   }
 }
 
-/* A short window would open on the last rows, by the key in focus. */
-@media (max-height: 700px) {
+/* A short window would open on the last rows, by the key in focus. Above this height, a wide window has room for the padding. */
+@media (max-height: 744px) {
   .shortcuts th,
   .shortcuts td {
     padding-block: 0;
