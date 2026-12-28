@@ -37,6 +37,8 @@ afterEach(() => {
 it('keeps saves usable if the optional preview fails and retries it on the next visit', async () => {
   vi.doMock('../src/Preview', () => { throw new Error('chunk unavailable') })
   await render()
+  // Coming back before it has failed would share the same attempt.
+  await act(() => vi.dynamicImportSettled())
   expect(document.querySelector('h1')?.textContent).toBe('Saves')
   await act(async () => root.render(null))
   vi.doMock('../src/Preview', () => ({ Preview: () => <section>Demo loaded</section> }))
