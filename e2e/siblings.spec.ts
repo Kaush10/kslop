@@ -79,6 +79,32 @@ test.describe('from the keyboard', () => {
     await expect(play(page)).toBeFocused()
   })
 
+  test('rapid turns and Back before the next paint keep every stop in history', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 360 })
+    await openGame(page, 'nightline-90')
+    await page.evaluate(async () => {
+      scrollTo(0, document.body.scrollHeight)
+      const back = new Promise<void>((resolve) => addEventListener('popstate', () => resolve(), { once: true }))
+      for (const key of ['PageDown', 'PageDown', 'PageDown', 'Escape']) {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      }
+      await back
+    })
+    // The address changes before the old game's focused PLAY is replaced.
+    await onGame(page, 'fuhdev')
+    await expect(page.getByRole('link', { name: 'Play Fuh You Dev Tycoon' })).toBeFocused()
+    await expect(play(page)).toBeInViewport({ ratio: 1 })
+    await page.keyboard.press('Escape')
+    await onGame(page, 'cyberworlds')
+    await expect(page.getByRole('button', { name: /^Cyberworlds is locked/ })).toBeFocused()
+    await page.goBack()
+    await onGame(page, 'nightline-90')
+    await expect(page.getByRole('link', { name: 'Play NIGHTLINE 90' })).toBeFocused()
+    await expect(play(page)).toBeInViewport({ ratio: 1 })
+    const [button, legend] = await Promise.all([play(page).boundingBox(), page.locator('.legend').boundingBox()])
+    expect(button!.y + button!.height).toBeLessThan(legend!.y)
+  })
+
   test('the pictures and the shortcuts keep Page Down while they are open', async ({ page }) => {
     await openGame(page, 'fuhdev')
     await page.locator('.enlarge').press('Enter')

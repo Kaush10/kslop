@@ -10,8 +10,16 @@ export type Route =
   | { view: 'saves'; game: Game | undefined }
   | { view: 'support' }
 
+export function media(query: string) {
+  try {
+    return matchMedia(query)
+  } catch {
+    return undefined
+  }
+}
+
 const BASE = import.meta.env.BASE_URL
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = media('(prefers-reduced-motion: reduce)')
 
 export const paths = {
   home: BASE,
@@ -39,9 +47,13 @@ let moves = 0
 /** Whether Back is under way: the address moves before the screen does, and the browser scrolls the page to where it was. */
 export let leaving = false
 
+/** A second turn can arrive before the transition has drawn the first game's links. */
+export let finishTurn: (() => void) | undefined
+
 async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Promise<void> {
   const move = ++moves
-  const loading = load(parse(to).view)
+  const { view } = parse(to)
+  const loading = load(view)
   if (loading) {
     // The screen here stays until the next is ready to take its place.
     const loaded = await loading.then(
@@ -57,6 +69,7 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
   }
   const apply = () => {
     if (move !== moves) return
+    finishTurn = undefined
     if (update) {
       update()
       // A link can supersede Back. Let the new page scroll to its own destination as it renders.
@@ -67,7 +80,8 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
     flushSync(() => listeners.forEach((notify) => notify()))
     leaving = false
   }
-  if (!document.startViewTransition || reducedMotion.matches) return apply()
+  if (!document.startViewTransition || reducedMotion?.matches) return apply()
+  if (update && view === 'game' && route.view === 'game') finishTurn = apply
   // Moving on before one screen has faded in skips the rest of the fade, which the browser reports as a rejection.
   document.startViewTransition(apply).ready.catch(() => {})
 }
@@ -95,6 +109,8 @@ export function navigate(path: string, link?: HTMLElement): void {
   const group = link?.closest('[data-group]')?.ariaLabel
   const from = group && [group, linksIn(group).indexOf(link!)]
   void show(new URL(path, location.href), () => {
+    // Back after a keyboard turn returns to PLAY. Keep it in view in the saved scroll position.
+    if (!link && route.view === 'game' && path !== paths.home) document.querySelector('[data-first]')?.scrollIntoView({ block: 'nearest' })
     if (!leaving) history.replaceState({ depth: depth(), from }, '')
     history.pushState({ depth: depth() + 1 }, '', path)
   })
@@ -102,6 +118,7 @@ export function navigate(path: string, link?: HTMLElement): void {
 
 export function back(): void {
   if (leaving) return
+  finishTurn?.()
   if (depth() > 0) {
     moves++
     leaving = true

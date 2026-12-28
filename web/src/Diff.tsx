@@ -1,5 +1,6 @@
 import type { Json } from 'kslop/contract'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { isRecord } from 'kslop/progress'
+import { useState } from 'react'
 import styles from './diff.css?inline'
 import { usingKeyboard } from './focus'
 
@@ -10,103 +11,66 @@ export interface Change {
   device: Json | undefined
 }
 
-type Branch = Record<string, Json> | Json[]
-const isBranch = (value: Json | undefined): value is Branch => typeof value === 'object' && value !== null
-
 /** Past this the table is no longer something to read. */
 const MOST_ROWS = 200
 const MOST_TEXT = 120
 
 type Frame =
-  | { array: true; left: Json[]; right: Json[]; index: number; len: number }
-  | { array: false; left: Record<string, Json>; right: Record<string, Json>; lKeys: string[]; rKeys: string[] | null; i: number; j: number; shared: number }
+  | { left: Json[]; right: Json[]; index: number }
+  | { left: Record<string, Json>; right: Record<string, Json>; index: number; keys: string[]; shared: number }
 
 /** Walk depth first, copying a path only for a difference. One extra row tells us there is more. */
 export function changes(cloud: Json | undefined, device: Json | undefined): Change[] {
   const found: Change[] = []
-  if (cloud === device) return found
-  if (!isBranch(cloud) || !isBranch(device) || Array.isArray(cloud) !== Array.isArray(device)) {
-    found.push({ path: [], cloud, device })
-    return found
-  }
-
   const stack: Frame[] = []
   const path: string[] = []
-  const pushBranch = (left: Branch, right: Branch) => {
-    if (Array.isArray(left)) {
-      const r = right as Json[]
-      stack.push({ array: true, left, right: r, index: 0, len: Math.max(left.length, r.length) })
+
+  function visit(left: Json | undefined, right: Json | undefined, key?: string | number) {
+    if (left === right) return
+    if (key !== undefined) path.push(String(key))
+    if (Array.isArray(left) && Array.isArray(right)) {
+      stack.push({ left, right, index: 0 })
+    } else if (isRecord(left) && isRecord(right)) {
+      stack.push({ left, right, index: 0, keys: Object.keys(left), shared: 0 })
     } else {
-      const r = right as Record<string, Json>
-      stack.push({ array: false, left, right: r, lKeys: Object.keys(left), rKeys: null, i: 0, j: 0, shared: 0 })
+      found.push({ path: path.slice(), cloud: left, device: right })
+      path.pop()
     }
   }
 
-  pushBranch(cloud, device)
+  visit(cloud, device)
   while (stack.length && found.length <= MOST_ROWS) {
     const frame = stack[stack.length - 1]!
-    if (frame.array) {
-      const { left, right, len } = frame
-      const lLen = left.length
-      const rLen = right.length
-      let i = frame.index
-      let descended = false
-      while (i < len) {
-        const a = i < lLen ? left[i] : undefined
-        const b = i < rLen ? right[i] : undefined
-        i++
-        if (a === b) continue
-        const key = String(i - 1)
-        if (isBranch(a) && isBranch(b) && Array.isArray(a) === Array.isArray(b)) {
-          frame.index = i
-          path.push(key)
-          pushBranch(a, b)
-          descended = true
-          break
+    if ('keys' in frame) {
+      const { left, right, keys } = frame
+      if (frame.index < keys.length) {
+        const key = keys[frame.index++]!
+        const shared = Object.hasOwn(right, key)
+        if (shared) frame.shared++
+        visit(left[key], shared ? right[key] : undefined, key)
+        continue
+      }
+      // Device-only fields follow the cloud's fields, in the device's own order.
+      const other = Object.keys(right)
+      if (other.length > frame.shared) {
+        for (const key of other) {
+          if (!Object.hasOwn(left, key)) found.push({ path: [...path, key], cloud: undefined, device: right[key] })
+          if (found.length > MOST_ROWS) return found
         }
-        found.push({ path: [...path, key], cloud: a, device: b })
-        if (found.length > MOST_ROWS) return found
       }
-      if (!descended) {
-        stack.pop()
-        if (path.length) path.pop()
-      }
-      continue
-    }
-
-    const { left, right, lKeys } = frame
-    let descended = false
-    while (frame.i < lKeys.length) {
-      const key = lKeys[frame.i++]!
-      const hasRight = Object.hasOwn(right, key)
-      if (hasRight) frame.shared++
-      const a = left[key]
-      const b = hasRight ? right[key] : undefined
-      if (a === b) continue
-      if (isBranch(a) && isBranch(b) && Array.isArray(a) === Array.isArray(b)) {
-        path.push(key)
-        pushBranch(a, b)
-        descended = true
-        break
-      }
-      found.push({ path: [...path, key], cloud: a, device: b })
-      if (found.length > MOST_ROWS) return found
-    }
-    if (descended) continue
-
-    const rKeys = (frame.rKeys ??= Object.keys(right))
-    if (rKeys.length > frame.shared) {
-      while (frame.j < rKeys.length) {
-        const key = rKeys[frame.j++]!
-        if (Object.hasOwn(left, key)) continue
-        const b = right[key]
-        if (b === undefined) continue
-        found.push({ path: [...path, key], cloud: undefined, device: b })
-        if (found.length > MOST_ROWS) return found
+    } else {
+      const { left, right } = frame
+      const len = Math.max(left.length, right.length)
+      let i = frame.index
+      while (i < len && left[i] === right[i]) i++
+      if (i < len) {
+        frame.index = i + 1
+        visit(left[i], right[i], i)
+        continue
       }
     }
     stack.pop()
-    if (path.length) path.pop()
+    path.pop()
   }
   return found
 }
@@ -128,31 +92,30 @@ const Value = ({ value }: { value: Json | undefined }) => {
   return <td>{text.length > MOST_TEXT ? `${text.slice(0, MOST_TEXT)}…` : text}</td>
 }
 
+// A refresh can remove one button or the entire filter. Keep focus in the surrounding box.
+const keepFocus = (button: HTMLButtonElement | null) => () => {
+  if (button === document.activeElement) button?.closest<HTMLElement>('.diff')?.focus({ preventScroll: true, focusVisible: usingKeyboard })
+}
+
 /** The values two copies of a save disagree on, side by side. */
 export function Diff({ cloud, device }: { cloud: Json; device: Json }) {
   const [shown, setShown] = useState<Kind>('all')
-  const filter = useRef<HTMLDivElement>(null)
-  // A newer save takes this table away. The box around it stays, and keeps the focus.
-  useLayoutEffect(
-    () => () => {
-      if (filter.current?.contains(document.activeElement)) filter.current.closest<HTMLElement>('.diff')!.focus({ preventScroll: true, focusVisible: usingKeyboard })
-    },
-    [],
-  )
   const found = changes(cloud, device)
   const more = found.length > MOST_ROWS
   if (more) found.pop()
-  const rows = (kind: Kind) => (kind === 'all' ? found : found.filter((change) => kindOf(change) === kind))
-  const kinds = (Object.keys(KINDS) as Kind[]).filter((kind) => rows(kind).length)
+  const rows: Record<Kind, Change[]> = { all: found, changed: [], cloud: [], device: [] }
+  for (const change of found) rows[kindOf(change)].push(change)
+  const kinds = (Object.keys(KINDS) as Kind[]).filter((kind) => rows[kind].length)
+  if (shown !== 'all' && !rows[shown].length) setShown('all')
   return (
     <>
       <style>{styles}</style>
       {more && <p>Showing the first {MOST_ROWS} differences.</p>}
       {kinds.length > 2 ? (
-        <div className="kinds" ref={filter} role="group" aria-label="Show">
+        <div className="kinds" role="group" aria-label="Show">
           {kinds.map((kind) => (
-            <button key={kind} type="button" aria-pressed={kind === shown} onClick={() => setShown(kind)}>
-              {KINDS[kind][0]} <b>{rows(kind).length}</b>
+            <button key={kind} ref={keepFocus} type="button" aria-pressed={kind === shown} onClick={() => setShown(kind)}>
+              {KINDS[kind][0]} <b>{rows[kind].length}</b>
             </button>
           ))}
         </div>
@@ -169,7 +132,7 @@ export function Diff({ cloud, device }: { cloud: Json; device: Json }) {
             </tr>
           </thead>
           <tbody>
-            {rows(shown).map((change) => (
+            {rows[shown].map((change) => (
               <tr key={JSON.stringify(change.path)}>
                 <th scope="row">{change.path.join(' › ')}</th>
                 <Value value={change.cloud} />

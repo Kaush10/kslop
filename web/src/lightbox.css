@@ -21,10 +21,7 @@
 }
 
 .lightbox ul {
-  display: flex;
   overflow: auto hidden;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
   overscroll-behavior: contain;
 }
 
@@ -35,8 +32,6 @@
   place-items: center;
   width: 100%;
   padding: min(20px, 2.5svh);
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
   cursor: zoom-out;
 }
 
