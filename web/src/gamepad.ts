@@ -1,4 +1,5 @@
 /** Plays a controller through the keys the page already answers to. Fetched when the first controller connects. */
+import { gamepads } from './focus'
 
 /** The standard mapping's button numbers. */
 const BUTTONS: [button: number, key: string][] = [
@@ -40,7 +41,7 @@ function press(key: string) {
 const held = new Map<string, number>()
 let frame = 0
 
-const controllers = () => navigator.getGamepads().filter((pad): pad is Gamepad => !!pad?.connected && pad.mapping === 'standard')
+const controllers = () => gamepads().filter((pad): pad is Gamepad => !!pad?.connected && pad.mapping === 'standard')
 
 function poll(now: number) {
   const pads = controllers()
@@ -71,5 +72,3 @@ start()
 addEventListener('gamepadconnected', start)
 addEventListener('pageshow', start)
 document.addEventListener('visibilitychange', start)
-
-export {}

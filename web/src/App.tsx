@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom'
 import { type Account, refresh, useAccount } from './account'
 import { lastPlayed } from './Activity'
 import { GAMES } from './catalog'
-import { focusOn, listenForKeys, preloadNav, usingKeyboard } from './focus'
+import { focusOn, gamepads, listenForKeys, preloadNav, usingKeyboard } from './focus'
 import { Home } from './Home'
 import { GameView, load, Saves, Support } from './load'
 import { back, lastLink, paths, useRoute } from './router'
@@ -104,11 +104,7 @@ export function App() {
     // Nothing runs until a controller is there, and it stops when the last one goes.
     const onGamepad = () => void import('./gamepad').catch(() => {})
     addEventListener('gamepadconnected', onGamepad)
-    try {
-      if (navigator.getGamepads?.().some(Boolean)) onGamepad()
-    } catch {
-      // Permissions Policy can block controller access.
-    }
+    if (gamepads().some(Boolean)) onGamepad()
     return () => removeEventListener('gamepadconnected', onGamepad)
   }, [])
 
@@ -124,7 +120,9 @@ export function App() {
     const enter = () => {
       if (!usingKeyboard) return
       const link = lastLink()
-      focusOn(link ?? document.querySelector<HTMLElement>('[data-first]'), { preventScroll: !link })
+      const target = link ?? document.querySelector<HTMLElement>('[data-first]')
+      focusOn(target, { preventScroll: !link })
+      if (!link && route.view === 'game') target?.scrollIntoView({ block: 'nearest' })
     }
     if (dialog.current?.open) {
       // History can move while a modal still makes the new page inert.

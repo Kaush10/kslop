@@ -10,6 +10,15 @@ export const focusOn = (node: HTMLElement | null | undefined, options?: FocusOpt
 /** Whether the last thing used was the keyboard, to decide where focus goes on a new screen. */
 export let usingKeyboard = false
 
+/** Access can be blocked by Permissions Policy, including while a controller is in use. */
+export function gamepads() {
+  try {
+    return navigator.getGamepads?.() ?? []
+  } catch {
+    return []
+  }
+}
+
 let handle: ((key: string) => boolean) | undefined
 let loading: Promise<void> | undefined
 const queue: string[] = []
@@ -37,7 +46,7 @@ export function listenForKeys(onBack: () => void, onHelp: () => void): () => voi
     // controller's shoulder buttons, which arrive as the same keys, turn the Library too.
     const turn = key.startsWith('Page') && (!event.isTrusted || document.querySelector(':root:not(:has(dialog[open])) .game'))
     // Held down, these act once. A repeat would go on to close or leave the next thing.
-    if (event.repeat && (turn || /^(escape|[?p])$/i.test(key))) return event.preventDefault()
+    if (event.repeat && (turn || /^(escape|[?p])$/i.test(key) || (key === 'Enter' && target.matches('.game .play')))) return event.preventDefault()
     if (key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
     if (key === '?') onHelp()
     const arrow = key.startsWith('Arrow')

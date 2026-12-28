@@ -25,9 +25,14 @@ export function useStrip(strip: RefObject<HTMLElement | null>, at: number, onSte
     return () => observer.disconnect()
   }, [strip])
 
+  function jump(index: number) {
+    show(index)
+    onStep(index)
+  }
+
   function onScroll() {
     const index = frame()
     if (index !== at) onStep(index)
   }
-  return { frame, show, onScroll }
+  return { frame, show, jump, onScroll }
 }

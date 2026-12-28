@@ -299,6 +299,13 @@ test.describe('from the keyboard', () => {
       await expect(step(page, 'Next')).toBeFocused()
     }
 
+    await page.evaluate(() => {
+      const key = new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true })
+      key.preventDefault()
+      document.activeElement!.dispatchEvent(key)
+    })
+    await expectFrame(page, 1)
+
     // The numbers are stops of their own. From one, a key turns the picture and takes the ring along.
     await pip(page, 3).focus()
     await page.keyboard.press('Enter')
@@ -317,6 +324,21 @@ test.describe('from the keyboard', () => {
     await expectReel(page, 3)
   })
 
+  test('closing before a scroll event keeps the picture already on screen', async ({ page }) => {
+    await openGame(page)
+    await trigger(page).press('Enter')
+    await expectFrame(page, 0)
+    await box(page).evaluate((dialog: HTMLDialogElement) => {
+      const strip = dialog.querySelector('ul')!
+      strip.scrollTo({ left: strip.clientWidth * 2, behavior: 'instant' })
+      dialog.close()
+    })
+    await expect(box(page)).toHaveCount(0)
+    await expectReel(page, 2)
+    await trigger(page).press('Enter')
+    await expectFrame(page, 2)
+  })
+
   test('reopening before the previous close event arrives keeps the new dialog open', async ({ page }) => {
     await openGame(page)
     await trigger(page).press('Enter')
@@ -330,6 +352,21 @@ test.describe('from the keyboard', () => {
     await expectFrame(page, 3)
     await page.keyboard.press('ArrowRight')
     await expectFrame(page, 0)
+  })
+
+  test('keys reaching the page without a button target still turn the pictures', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await openGame(page)
+    await trigger(page).press('Enter')
+    await expectFrame(page, 0)
+    await page.evaluate(() => {
+      ;(document.activeElement as HTMLElement).blur()
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: '4', bubbles: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', cancelable: true }))
+    })
+    await expectFrame(page, 2)
+    await page.keyboard.press('Escape')
+    await expectReel(page, 2)
   })
 
   test('going back while it is open leaves nothing behind', async ({ page }) => {

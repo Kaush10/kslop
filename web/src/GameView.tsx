@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react'
+import { type CSSProperties, useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
-import { paths } from './router'
 import { ActionIcon, exportSave } from './export'
-import { usingKeyboard } from './focus'
+import { gamepads, usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './game.css?inline'
+import { media, paths } from './router'
 import { exact, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme, When } from './ui'
 import { useStrip } from './useStrip'
@@ -15,7 +15,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
   const played = [sessions.cloud && `${sessions.cloud} in the cloud`, sessions.device && `${sessions.device} on this device`].filter(Boolean)
   // The longer wording says it all, unless the two copies have moved apart.
   const settled = status.startsWith(sync)
-  const { about, shots, shotHeight, controls } = DETAILS[game.id]
+  const { about, controls } = DETAILS[game.id]
   return (
     <main className="game" style={theme(game)}>
       <style>{styles}</style>
@@ -80,7 +80,7 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
       </section>
 
       <div className="details">
-        <Showcase game={game} shots={shots} shotHeight={shotHeight} />
+        <Showcase game={game} />
         <section className="about">
           <p className="lead">{game.line}</p>
           <p>{about}</p>
@@ -113,7 +113,8 @@ function Siblings({ game }: { game: Game }) {
 }
 
 /** A strip of screenshots that scrolls sideways under a finger, with a thumbnail for each. Any of them opens full screen. */
-function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; shotHeight: number }) {
+function Showcase({ game }: { game: Game }) {
+  const { shots, shotHeight } = DETAILS[game.id]
   const reel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState(0)
@@ -124,12 +125,18 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
 
   // A second click can blur the button in Safari. Reuse the same download even if focus left and came back.
   const pending = useRef<'open' | 'cancelled'>(undefined)
-  const { frame, show, onScroll } = useStrip(reel, at, setAt)
-  /** Straight there, which also ends a scroll still under way. */
-  const jump = (index: number) => {
-    setAt(index)
-    show(index)
-  }
+  const { frame, show, jump, onScroll } = useStrip(reel, at, setAt)
+
+  const picture = (index: number, alt: string, full = false) => (
+    <img
+      src={art(game.id, String(index + 1))}
+      width={1600}
+      height={shotHeight}
+      alt={alt}
+      {...(full ? { draggable: false } : { loading: 'lazy', decoding: 'async', fetchPriority: 'low' } as const)}
+    />
+  )
+  const pictures = (full: boolean) => shots.map((caption, index) => <li key={caption}>{picture(index, caption, full)}</li>)
 
   /** Safari does not focus a button that is clicked, and rings one that gets the focus any other way. */
   const focusTrigger = () => trigger.current!.focus({ preventScroll: true, focusVisible: usingKeyboard })
@@ -154,7 +161,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
   }
 
   return (
-    <section className="showcase" aria-label="Screenshots">
+    <section className="showcase" aria-label="Screenshots" style={{ '--wide': 1600 / shotHeight } as CSSProperties}>
       <div className="reel" ref={reel} tabIndex={-1} onScroll={Large ? undefined : onScroll}>
         <button
           className="enlarge"
@@ -171,21 +178,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
             <path d="M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5" />
           </svg>
         </button>
-        <ul>
-          {shots.map((caption, index) => (
-            <li key={caption}>
-              <img
-                src={art(game.id, String(index + 1))}
-                width={1600}
-                height={shotHeight}
-                alt={caption}
-                loading="lazy"
-                decoding="async"
-                fetchPriority="low"
-              />
-            </li>
-          ))}
-        </ul>
+        <ul>{pictures(false)}</ul>
       </div>
       <p className="caption">
         {failed === at ? (
@@ -210,15 +203,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
               onClick={select}
               onFocus={select}
             >
-              <img
-                src={art(game.id, String(index + 1))}
-                width={1600}
-                height={shotHeight}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                fetchPriority="low"
-              />
+              {picture(index, '')}
             </button>
           )
         })}
@@ -227,7 +212,6 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
         <Large
           game={game}
           shots={shots}
-          shotHeight={shotHeight}
           at={at}
           onStep={jump}
           onClose={() => {
@@ -238,7 +222,9 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
             }
             setLarge(undefined)
           }}
-        />
+        >
+          {pictures(true)}
+        </Large>
       )}
     </section>
   )
@@ -246,13 +232,8 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
 
 /** The device in the player's hands: a finger, then a controller that is connected, then the keyboard. */
 function inHand(): Device {
-  if (matchMedia('(pointer: coarse)').matches) return 'Touch'
-  try {
-    if (navigator.getGamepads?.().some((pad) => pad?.connected)) return 'Gamepad'
-  } catch {
-    // Permissions Policy can block controller access.
-  }
-  return 'Keyboard'
+  if (media('(pointer: coarse)')?.matches) return 'Touch'
+  return gamepads().some((pad) => pad?.connected) ? 'Gamepad' : 'Keyboard'
 }
 
 /** What the player chose instead, which stays as they go from one game to the next. */

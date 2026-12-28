@@ -466,6 +466,19 @@ test.describe('the keyboard', () => {
     expect(await started(page)).toEqual(['/nightline-90/', '/wirt-dash/'])
   })
 
+  test('holding Enter on a sibling link does not launch the next game', async ({ page }) => {
+    await stopGames(page)
+    await page.goto(`${STORE}games/fuhdev/`, { waitUntil: 'networkidle' })
+    await page.getByRole('link', { name: 'Next game' }).focus()
+    await page.keyboard.down('Enter')
+    await expect(page.getByRole('link', { name: 'Play Wirt Dash' })).toBeFocused()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    expect(await started(page)).toEqual([])
+    await page.keyboard.press('Enter')
+    expect(await started(page)).toEqual(['/wirt-dash/'])
+  })
+
   test('a delayed P cannot launch the next card to get focus', async ({ page }) => {
     await stopGames(page)
     const release = await hold(page, /\/nav-/)
@@ -862,6 +875,24 @@ test.describe('a controller', () => {
     await expect(card(page, 'NIGHTLINE')).toBeFocused()
   })
 
+  test('stops polling when controller access is revoked and resumes on reconnect', async ({ page }) => {
+    await openLibrary(page)
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const restore = await page.evaluateHandle(() => {
+      const read = navigator.getGamepads
+      navigator.getGamepads = () => { throw new DOMException('Blocked', 'SecurityError') }
+      return () => { navigator.getGamepads = read }
+    })
+    await twoFrames(page)
+    expect(await framesIn(page, 200)).toBe(0)
+    await restore.evaluate((allow) => allow())
+    await plug(page, true)
+    await twoFrames(page)
+    await press(page, RIGHT)
+    await expect(card(page, 'NIGHTLINE')).toBeFocused()
+  })
+
   test('a button still down when the player comes back to the page is not a press', async ({ page }) => {
     await openLibrary(page)
     await plug(page, true)
@@ -960,6 +991,44 @@ test.describe('a controller', () => {
     await expect(remove).toBeFocused()
     await press(page, B)
     await expect(page).toHaveURL(`${STORE}games/cyberworlds/`)
+  })
+
+  test('keeps the controller in the inspector as a refresh removes filters and then the comparison', async ({ page }) => {
+    await signIn(page, newName())
+    const cloud = { career: { credits: 1 } }
+    await agree(page, 'nightline-90', 'nightline90', cloud)
+    await keep(page, { nightline90: { career: { credits: 2 }, day: 4 } })
+    await openSaves(page, '#nightline-90')
+    await plug(page, true)
+    await expect.poll(() => framesIn(page, 200)).toBeGreaterThan(0)
+    const refresh = async (save: object) => {
+      await keep(page, { nightline90: save })
+      await page.evaluate(() => dispatchEvent(new Event('online')))
+    }
+    const diff = page.getByRole('region', { name: 'What differs' })
+    await page.getByRole('button', { name: 'See changes' }).focus()
+    await press(page, A)
+    await expect(diff.getByRole('table')).toBeVisible()
+    await press(page, DOWN)
+    await expect(diff.getByRole('button', { name: 'All 2' })).toBeFocused()
+    await refresh({ career: { credits: 3 } })
+    await expect(diff).toContainText('1 changed')
+    await expect(diff).toBeFocused()
+    await press(page, DOWN)
+    await expect(page.getByRole('button', { name: 'Export JSON' })).toBeFocused()
+    await diff.focus()
+    await refresh(cloud)
+    await expect(diff).toHaveCount(0)
+    await expect(page.getByRole('tab', { selected: true })).toBeFocused()
+
+    // A sync can also finish while the controller is still on the button that opened the comparison.
+    await refresh({ career: { credits: 4 } })
+    await page.getByRole('button', { name: 'See changes' }).focus()
+    await press(page, A)
+    await expect(page.getByRole('button', { name: 'Hide changes' })).toBeFocused()
+    await refresh(cloud)
+    await expect(diff).toHaveCount(0)
+    await expect(page.getByRole('tab', { selected: true })).toBeFocused()
   })
 
   test('the shoulders go round the games in the Library, and do nothing under a dialog', async ({ page }) => {

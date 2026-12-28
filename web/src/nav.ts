@@ -2,7 +2,7 @@
  * Spatial console navigation. Loaded lazily on window load or first navigation key press so cold entry stays lean.
  */
 import { type Direction, focusOn } from './focus'
-import { navigate } from './router'
+import { finishTurn, navigate } from './router'
 
 /** The bar along the bottom stays on screen, so it would always be the nearest thing below. */
 const FOCUSABLE = 'a[href], button:not(:disabled, .legend *)'
@@ -64,7 +64,9 @@ export function moveToEnd(directions: Direction[]): boolean {
   const from = document.activeElement
   const group = from?.closest('[data-group]')
   if (!(from instanceof HTMLElement) || !group) return false
-  const inside = controls(group).filter((node) => node.closest('[data-group]') === group)
+  // At either end of the filter, stay in the row. Up and Down still use the whole inspector.
+  const row = from.closest('.kinds')
+  const inside = row ? controls(row) : controls(group).filter((node) => node.closest('[data-group]') === group)
   const boxes = inside.map((node) => node.getBoundingClientRect())
   const startIdx = inside.indexOf(from)
   const startBox = startIdx >= 0 ? boxes[startIdx]! : from.getBoundingClientRect()
@@ -97,7 +99,8 @@ export function moveFocus(direction: Direction): boolean {
   const scope = document.querySelector('dialog[open]') ?? document
   const all = controls(scope)
   const from = document.activeElement
-  if (!(from instanceof HTMLElement) || !all.includes(from)) {
+  // After a refresh the comparison itself can have focus. Move from there without making it another stop on the way in.
+  if (!(from instanceof HTMLElement) || (!all.includes(from) && !from.matches('.diff'))) {
     const first = scope.querySelector<HTMLElement>('[data-first]') ?? all[0]
     focusOn(first)
     return first !== undefined
@@ -160,10 +163,13 @@ export function moveFocus(direction: Direction): boolean {
  */
 function turnTo(key: string): boolean {
   if (document.querySelector('dialog[open]')) return false
-  const beside = key.startsWith('Page') && document.querySelector<HTMLAnchorElement>(`.siblings [rel=${key === 'PageUp' ? 'prev' : 'next'}]`)
-  if (beside) {
-    navigate(beside.pathname)
-    return true
+  if (key.startsWith('Page')) {
+    finishTurn?.()
+    const beside = document.querySelector<HTMLAnchorElement>(`.siblings [rel=${key === 'PageUp' ? 'prev' : 'next'}]`)
+    if (beside) {
+      navigate(beside.pathname)
+      return true
+    }
   }
   const cards = [...document.querySelectorAll<HTMLElement>('.shelf [aria-current]')]
   if (!cards.length) return false

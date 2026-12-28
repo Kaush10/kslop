@@ -1,5 +1,5 @@
-import { type CSSProperties, useEffectEvent, useLayoutEffect, useRef } from 'react'
-import { type Game, art } from './catalog'
+import { type ReactNode, useEffectEvent, useLayoutEffect, useRef } from 'react'
+import type { Game } from './catalog'
 import { ActionIcon } from './export'
 import { focusOn, usingKeyboard } from './focus'
 import styles from './lightbox.css?inline'
@@ -12,7 +12,7 @@ const STEPS: Record<string, number> = { ArrowLeft: -1, PageUp: -1, ArrowRight: 1
 export function frameAfter(key: string, at: number, count: number): number | undefined {
   if (key === 'Home') return 0
   if (key === 'End') return count - 1
-  if (/^[1-9]$/.test(key)) return Number(key) <= count ? Number(key) - 1 : undefined
+  if (/^[1-9]$/.test(key) && Number(key) <= count) return Number(key) - 1
   const by = STEPS[key]
   return by && (at + by + count) % count
 }
@@ -21,14 +21,14 @@ export function frameAfter(key: string, at: number, count: number): number | und
 export function Lightbox({
   game,
   shots,
-  shotHeight,
+  children,
   at,
   onStep,
   onClose,
 }: {
   game: Game
   shots: string[]
-  shotHeight: number
+  children: ReactNode
   at: number
   onStep: (index: number) => void
   onClose: () => void
@@ -43,49 +43,45 @@ export function Lightbox({
     next.current!.focus({ focusVisible: usingKeyboard })
   }, [])
 
-  const { frame, show, onScroll } = useStrip(strip, at, onStep)
-  const go = (to: number) => {
-    show(to)
-    onStep(to)
-  }
+  const { frame, jump, onScroll } = useStrip(strip, at, onStep)
   const press = (key: string) => {
     const to = frameAfter(key, frame(), shots.length)
-    if (to !== undefined) go(to)
+    if (to !== undefined) jump(to)
     return to
   }
 
   // A click on a picture can leave the focus on nothing. Listen before the page's own arrow keys.
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    if (!dialog.current!.open || event.metaKey || event.ctrlKey || event.altKey) return
+    if (!dialog.current!.open || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
     const to = press(event.key)
     if (to === undefined) return
     event.preventDefault()
     // On a number, the ring goes with the picture. Any other button keeps it.
-    focusOn((event.target as Element).closest('.pips')?.children[to] as HTMLElement | undefined)
+    focusOn(document.activeElement?.closest('.pips')?.querySelectorAll('button')[to])
   })
   useLayoutEffect(() => {
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
+    addEventListener('keydown', onKey, true)
+    return () => removeEventListener('keydown', onKey, true)
   }, [])
+
+  const close = () => dialog.current!.close()
 
   return (
     <dialog
       ref={dialog}
       className="lightbox"
       aria-label={`${game.name} screenshots`}
+      // Read the final offset before the dialog hides the strip, even if a scroll event is still queued.
+      onBeforeToggle={onScroll}
       onClose={onClose}
       onClick={({ target }) => {
         // The dialog fills the screen, so the space around a picture is what there is of a backdrop.
-        if ((target as Element).matches('li')) dialog.current!.close()
+        if (target instanceof HTMLLIElement) close()
       }}
     >
       <style>{styles}</style>
-      <ul ref={strip} tabIndex={-1} style={{ '--wide': 1600 / shotHeight } as CSSProperties} onScroll={onScroll}>
-        {shots.map((caption, index) => (
-          <li key={caption}>
-            <img src={art(game.id, String(index + 1))} width={1600} height={shotHeight} alt={caption} draggable={false} />
-          </li>
-        ))}
+      <ul ref={strip} tabIndex={-1} onScroll={onScroll}>
+        {children}
       </ul>
       <div className="bar">
         <p aria-live="polite">{shots[at]}</p>
@@ -94,7 +90,7 @@ export function Lightbox({
         </button>
         <div className="pips" role="group" aria-label="Choose a screenshot">
           {shots.map((caption, index) => (
-            <button key={caption} type="button" aria-label={`${index + 1}. ${caption}`} aria-current={index === at} onClick={() => go(index)}>
+            <button key={caption} type="button" aria-label={`${index + 1}. ${caption}`} aria-current={index === at} onClick={() => jump(index)}>
               {index + 1}
             </button>
           ))}
@@ -102,7 +98,7 @@ export function Lightbox({
         <button className="key" type="button" aria-label="Next screenshot" ref={next} onClick={() => press('ArrowRight')}>
           <ActionIcon name="next" />
         </button>
-        <button className="key" type="button" onClick={() => dialog.current!.close()}>
+        <button className="key" type="button" onClick={close}>
           Close
         </button>
       </div>

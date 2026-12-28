@@ -11,6 +11,7 @@ import { deleteAccount, deleteSave, fetchSave, signInResult, signInUrl, signOut 
 import { ActionIcon, exportAll, exportSave, preferred, readSave, savedGames, type Side } from './export'
 import { focusOn, usingKeyboard } from './focus'
 import { FOREVER, ImportKeys, Incoming, type Question, summary } from './import-ui'
+import google from './logos/google.svg'
 import { leaving } from './router'
 import { ago, bytesOf, exact, inBrief, noteName, size, type Standing, type Standings } from './standing'
 import { type Backup, importBackups, readBackup, restoreCloud, unchanged, uploadBody, uploadDevice } from './sync'
@@ -188,15 +189,6 @@ function Header({ user, standings }: { user: User | null; standings: Standings }
   )
 }
 
-const GoogleMark = () => (
-  <svg className="icon" viewBox="0 0 48 48" aria-hidden="true">
-    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-  </svg>
-)
-
 const ACCOUNT_TEXT: Record<Exclude<Account['status'], 'signed-in'>, [title: string, detail: string]> = {
   loading: ['Checking your account', 'Saves on this device show up either way.'],
   guest: ['Playing as a guest', 'Your saves stay in this browser. Sign in to keep them in the cloud and carry on anywhere.'],
@@ -224,7 +216,7 @@ function AccountPanel({ account: { status, user } }: { account: Account }) {
         {status === 'guest' && (
           <>
             <a className="key google" href={signInUrl('google')}>
-              <GoogleMark />
+              <img className="icon" src={google} alt="" />
               Sign in with Google
             </a>
             {import.meta.env.VITE_MOCK_AUTH && (
@@ -299,6 +291,11 @@ function DeleteAccount({ user }: { user: User }) {
 /** For a box these keys scroll while it has the focus itself. A controller's arrows cannot scroll it, so they move on. */
 const scrolls = (event: KeyboardEvent) =>
   event.isTrusted && event.target === event.currentTarget && /^(Arrow|Home|End)/.test(event.key) && event.stopPropagation()
+
+// When the copies agree or one disappears, the entire comparison can go away.
+const returnToCopy = (box: HTMLDivElement | null) => () => {
+  if (usingKeyboard && box?.contains(document.activeElement)) focusOn(box.closest('.inspector')?.querySelector<HTMLElement>('[data-entry]'))
+}
 
 /** 16 blocks, like a memory card. */
 const Meter = ({ bytes }: { bytes: number }) => (
@@ -467,23 +464,20 @@ function Comparison({ game, standing: { cloud, device }, children }: { game: Gam
           </div>
         ))}
       </dl>
-      <div className="keys">
+      <div className="keys" ref={returnToCopy}>
         <button className="key" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Hide changes' : 'See changes'}
         </button>
         {children}
       </div>
       {open && (
-        <div className="json diff" role="region" aria-label="What differs" tabIndex={0} onKeyDown={scrolls}>
+        <div className="json diff" ref={returnToCopy} role="region" aria-label="What differs" tabIndex={0} onKeyDown={scrolls}>
           {view}
         </div>
       )}
     </>
   )
 }
-
-/** Where Tab and the arrow keys come in to a set of tabs. */
-const stop = (selected: boolean) => ({ tabIndex: selected ? 0 : -1, 'data-entry': selected || undefined })
 
 function Inspector({ game, account, standings }: { game: Game; account: Account; standings: Standings }) {
   const standing = standings[game.id]
@@ -499,6 +493,20 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   // The copy that was changed is the place to carry on from.
   const { notice, setNotice, start, dialog, selection } = useActions(() => tabs.current!.querySelector<HTMLElement>('[aria-selected="true"]')!)
   const side = picked ?? preferred(standing)
+
+  function tab(id: Side) {
+    const selected = side === id
+    return {
+      type: 'button',
+      role: 'tab',
+      'data-resume': id,
+      'aria-selected': selected,
+      tabIndex: selected ? 0 : -1,
+      'data-entry': selected || undefined,
+      onClick: () => setPicked(id),
+    } as const
+  }
+
   const save = side === 'cloud' ? cloud : device
   const elsewhere = user && device?.owner && device.owner !== user.id
 
@@ -643,7 +651,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
   return (
     <div className="inspector" data-group>
       <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
-        <button type="button" role="tab" data-resume="cloud" aria-selected={side === 'cloud'} {...stop(side === 'cloud')} onClick={() => setPicked('cloud')}>
+        <button {...tab('cloud')}>
           <span>Cloud</span>
           <strong>
             {cloud ? (
@@ -657,7 +665,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           <Meter bytes={cloud?.bytes ?? 0} />
           <small>{cloud ? `${size(cloud.bytes)} of ${size(MAX_SAVE_BYTES)}, version ${cloud.schemaVersion}` : 'Empty'}</small>
         </button>
-        <button type="button" role="tab" data-resume="device" aria-selected={side === 'device'} {...stop(side === 'device')} onClick={() => setPicked('device')}>
+        <button {...tab('device')}>
           <span>This device</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
           <Meter bytes={device?.bytes ?? 0} />

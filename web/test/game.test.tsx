@@ -58,6 +58,13 @@ it('starts the controls on Keyboard in a browser with no controller support, and
   expect(pressed()).toEqual(['Gamepad'])
 })
 
+it('still detects a controller when media queries are unavailable', async () => {
+  vi.stubGlobal('matchMedia', undefined)
+  withPads(() => [{ connected: true }])
+  await open()
+  expect(pressed()).toEqual(['Gamepad'])
+})
+
 it('leads from each game to the ones either side of it, round both ends', async () => {
   const beside: (string | null)[][] = []
   for (const at of [0, 1, 2, 3]) {
@@ -95,6 +102,23 @@ it('offers only the kinds there are, and no choice when there is one', async () 
   await act(async () => root.render(<Diff cloud={{ a: 1, b: 1 }} device={{}} />))
   expect(buttons()).toEqual([])
   expect(document.querySelector('p')!.textContent).toBe('2 only in the cloud')
+})
+
+it('returns to All and keeps focus in the comparison when a refresh removes a filter', async () => {
+  const compare = (cloud: Record<string, number>) =>
+    act(async () => root.render(<div className="diff" tabIndex={0}><Diff cloud={cloud} device={{ a: 2, b: 3 }} /></div>))
+  await compare({ a: 1, c: 4 })
+  buttons().find((button) => button.textContent === 'Cloud only 1')!.focus()
+  await press('Cloud only 1')
+  await compare({ a: 1 })
+  expect(pressed()).toEqual(['All 2'])
+  expect(rows()).toEqual([['a', '1', '2'], ['b', 'Not there', '3']])
+  expect(document.activeElement).toBe(document.querySelector('.diff'))
+  await press('Changed 1')
+  await compare({ a: 2 })
+  expect(rows()).toEqual([['b', 'Not there', '3']])
+  await compare({ a: 1 })
+  expect(pressed()).toEqual(['All 2'])
 })
 
 it('counts the rows it shows when there are more than fit', async () => {
