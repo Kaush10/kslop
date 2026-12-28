@@ -40,6 +40,41 @@ const shot = async (page: Page, info: TestInfo, name: string) => {
   await page.screenshot({ path: `test-results/screens/lightbox-${name}-${info.project.name}.png`, scale: 'device' })
 }
 
+test('each picture and its full-screen button fill the reel for short and long lists', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'checks the layout in each engine')
+  await openGame(page)
+  const sizes = await page.locator('.reel').evaluate((reel) => {
+    const list = reel.querySelector('ul')!
+    const picture = list.firstElementChild!
+    const button = reel.querySelector('button')!
+    return [1, 5].map((count) => {
+      list.replaceChildren(...Array.from({ length: count }, () => picture.cloneNode(true)))
+      reel.scrollTo({ left: reel.scrollWidth, behavior: 'instant' })
+      const { width, left } = reel.getBoundingClientRect()
+      const hit = button.getBoundingClientRect()
+      return {
+        frames: Math.round(reel.scrollWidth / width),
+        pictureFits: list.lastElementChild!.clientWidth === reel.clientWidth,
+        buttonFits: hit.width === width && Math.abs(hit.left - left) < 1,
+      }
+    })
+  })
+  expect(sizes).toEqual([1, 5].map((frames) => ({ frames, pictureFits: true, buttonFits: true })))
+})
+
+test('a pending scroll cannot clear the selected screenshot while the reel is hidden', async ({ page }) => {
+  await openGame(page)
+  await thumb(page, 2).click()
+  await expectReel(page, 2)
+  await page.locator('.reel').evaluate(async (reel) => {
+    reel.scrollTo({ left: 0, behavior: 'instant' })
+    reel.style.display = 'none'
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+    reel.style.display = ''
+  })
+  await expectReel(page, 2)
+})
+
 test('a click or a tap opens the frame on show, and closing leaves the page on the last one', async ({ page, isMobile }, info) => {
   await watchShifts(page)
   await openGame(page)
@@ -232,6 +267,21 @@ test.describe('from the keyboard', () => {
     expect(chunks).toHaveLength(1)
   })
 
+  test('reopening before the previous close event arrives keeps the new dialog open', async ({ page }) => {
+    await openGame(page)
+    await trigger(page).press('Enter')
+    await expectFrame(page, 0)
+    await page.keyboard.press('End')
+    await expectFrame(page, 3)
+    await page.evaluate(() => {
+      document.querySelector('dialog')!.close()
+      document.querySelector<HTMLButtonElement>('.enlarge')!.click()
+    })
+    await expectFrame(page, 3)
+    await page.keyboard.press('ArrowRight')
+    await expectFrame(page, 0)
+  })
+
   test('going back while it is open leaves nothing behind', async ({ page }) => {
     await page.goto(STORE, { waitUntil: 'networkidle' })
     await page.getByRole('link', { name: 'Details' }).click()
@@ -245,20 +295,33 @@ test.describe('from the keyboard', () => {
     await expect(page.locator('.shelf a:focus')).toHaveCount(1)
   })
 
-  for (const action of ['move on', 'leave']) {
-    test(`drops a delayed request to open when you ${action}`, async ({ page }) => {
+  for (const action of ['click twice', 'move on', 'leave']) {
+    test(`a delayed lightbox ${action === 'click twice' ? 'opens once' : 'stays closed'} when you ${action}`, async ({ page }) => {
       let release!: () => void
       const gate = new Promise<void>((resolve) => { release = resolve })
+      let requests = 0
       await page.route(CHUNK, async (route) => {
+        requests++
         await gate
         await route.continue()
       })
       await openGame(page)
+      if (action === 'click twice') {
+        await trigger(page).dblclick()
+        release()
+        await expectFrame(page, 0)
+        expect(requests).toBe(1)
+        return
+      }
       const chunk = page.waitForRequest(CHUNK)
       await trigger(page).press('Enter')
       const request = await chunk
-      if (action === 'move on') await page.keyboard.press('ArrowRight')
-      else {
+      if (action === 'move on') {
+        await page.keyboard.press('ArrowRight')
+        await expect(thumb(page, 0)).toBeFocused()
+        await page.keyboard.press('ArrowLeft')
+        await expect(trigger(page)).toBeFocused()
+      } else {
         await page.keyboard.press('Escape')
         await expect(page.getByRole('list', { name: 'Library' })).toBeVisible()
       }

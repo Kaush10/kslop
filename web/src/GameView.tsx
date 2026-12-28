@@ -5,8 +5,10 @@ import { paths } from './router'
 import { ActionIcon, exact, exportSave } from './export'
 import { usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
+import styles from './showcase.css?inline'
 import { ago, type Standing } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme } from './ui'
+import { useStrip } from './useStrip'
 
 export function GameView({ game, standing }: { game: Game; standing: Standing }) {
   const { lastPlayedAt, sessions, progress, cloud, device, light, status, sync } = standing
@@ -98,11 +100,13 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
   /** The frame that would not open, whose caption says so. */
   const [failed, setFailed] = useState<number>()
 
-  const frame = () => Math.round(reel.current!.scrollLeft / reel.current!.clientWidth)
+  // A second click can blur the button in Safari. Reuse the same download even if focus left and came back.
+  const pending = useRef<'open' | 'cancelled'>(undefined)
+  const { frame, show, onScroll } = useStrip(reel, at, setAt)
   /** Straight there, which also ends a scroll still under way. */
   const jump = (index: number) => {
     setAt(index)
-    reel.current!.scrollTo({ left: index * reel.current!.clientWidth, behavior: 'instant' })
+    show(index)
   }
 
   /** Safari does not focus a button that is clicked, and rings one that gets the focus any other way. */
@@ -110,9 +114,17 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
 
   async function enlarge() {
     focusTrigger()
+    if (pending.current) {
+      pending.current = 'open'
+      return
+    }
+    // The previous dialog may already be closed, with its close event still queued.
+    if (Large) setLarge(undefined)
+    pending.current = 'open'
     const loaded = await import('./Lightbox').catch(() => undefined)
-    // Moving on, to another control or another page, supersedes one that was slow to arrive.
-    if (document.activeElement !== trigger.current) return
+    const open = pending.current === 'open'
+    pending.current = undefined
+    if (!open || !trigger.current) return
     setFailed(loaded ? undefined : frame())
     if (!loaded) return
     jump(frame())
@@ -121,7 +133,8 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
 
   return (
     <section className="showcase" aria-label="Screenshots">
-      <div className="reel" ref={reel} tabIndex={-1} onScroll={() => setAt(frame())}>
+      <style>{styles}</style>
+      <div className="reel" ref={reel} tabIndex={-1} onScroll={Large ? undefined : onScroll}>
         <button
           className="enlarge"
           type="button"
@@ -129,6 +142,9 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
           aria-haspopup="dialog"
           aria-label={`View full screen: ${shots[at]}`}
           onClick={() => void enlarge()}
+          onBlur={() => {
+            if (pending.current) pending.current = 'cancelled'
+          }}
         >
           <svg className="icon" viewBox="0 0 20 20" aria-hidden="true">
             <path d="M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5l-5 5M3.5 16.5l5-5" />
@@ -161,7 +177,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
       </p>
       <div className="thumbs" data-group>
         {shots.map((caption, index) => {
-          const show = () => reel.current!.scrollTo({ left: index * reel.current!.clientWidth })
+          const select = () => show(index, 'auto')
           return (
             <button
               key={caption}
@@ -170,8 +186,8 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
               aria-current={index === at}
               tabIndex={index === at ? 0 : -1}
               data-entry={index === at || undefined}
-              onClick={show}
-              onFocus={show}
+              onClick={select}
+              onFocus={select}
             >
               <img
                 src={art(game.id, String(index + 1))}
@@ -194,7 +210,7 @@ function Showcase({ game, shots, shotHeight }: { game: Game; shots: string[]; sh
           at={at}
           onStep={jump}
           onClose={() => {
-            if (!usingKeyboard) {
+            if (!usingKeyboard && document.activeElement === trigger.current) {
               // The browser has given the focus back, and only a new one can go without the ring.
               trigger.current!.blur()
               focusTrigger()

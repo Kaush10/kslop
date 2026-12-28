@@ -1,0 +1,33 @@
+import { type RefObject, useEffectEvent, useLayoutEffect, useRef } from 'react'
+
+/** One picture per scrollport, both on the page and full screen. */
+export function useStrip(strip: RefObject<HTMLElement | null>, at: number, onStep: (index: number) => void) {
+  const width = useRef(0)
+  const measure = () => strip.current!.getBoundingClientRect().width
+  const show = (index: number, behavior: ScrollBehavior = 'instant') =>
+    strip.current!.scrollTo({ left: index * measure(), behavior })
+
+  // During reflow the scroll offset can still belong to the old width. Keep the last frame until it fits again.
+  const frame = () => {
+    const size = measure()
+    return size && size === width.current ? Math.round(strip.current!.scrollLeft / size) : at
+  }
+  const resize = useEffectEvent(() => {
+    const size = measure()
+    if (size === width.current) return
+    width.current = size
+    if (size) show(at)
+  })
+  useLayoutEffect(() => {
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(strip.current!)
+    return () => observer.disconnect()
+  }, [strip])
+
+  function onScroll() {
+    const index = frame()
+    if (index !== at) onStep(index)
+  }
+  return { frame, show, onScroll }
+}

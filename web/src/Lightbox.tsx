@@ -1,7 +1,8 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useRef } from 'react'
+import { type CSSProperties, useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { type Game, art } from './catalog'
 import { usingKeyboard } from './focus'
 import styles from './lightbox.css?inline'
+import { useStrip } from './useStrip'
 
 /** A controller's shoulder buttons arrive as Page Up and Page Down. */
 const STEPS: Record<string, number> = { ArrowLeft: -1, PageUp: -1, ArrowRight: 1, PageDown: 1 }
@@ -20,10 +21,7 @@ const Chevron = ({ d }: { d: string }) => (
   </svg>
 )
 
-/**
- * The screenshots over the whole screen, open for as long as it is mounted. A swipe is the browser's own scroll, so
- * where the strip has scrolled to is the only record of the frame on show, and `onStep` follows it.
- */
+/** Native scrolling handles swipes. The reel underneath follows each change of frame. */
 export function Lightbox({
   game,
   shots,
@@ -43,8 +41,13 @@ export function Lightbox({
   const strip = useRef<HTMLUListElement>(null)
   const next = useRef<HTMLButtonElement>(null)
 
-  const frame = () => Math.round(strip.current!.scrollLeft / strip.current!.clientWidth)
-  const show = (index: number) => strip.current!.scrollTo({ left: index * strip.current!.clientWidth })
+  useLayoutEffect(() => {
+    dialog.current!.showModal()
+    // Safari would otherwise ring it after a tap.
+    next.current!.focus({ focusVisible: usingKeyboard })
+  }, [])
+
+  const { frame, show, onScroll } = useStrip(strip, at, onStep)
   const press = (key: string) => {
     const to = frameAfter(key, frame(), shots.length)
     if (to === undefined) return false
@@ -53,20 +56,12 @@ export function Lightbox({
     return true
   }
 
+  // A click on a picture can leave the focus on nothing. Listen before the page's own arrow keys.
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!dialog.current!.open || event.metaKey || event.ctrlKey || event.altKey) return
+    if (press(event.key)) event.preventDefault()
+  })
   useLayoutEffect(() => {
-    dialog.current!.showModal()
-    // Safari would otherwise ring it after a tap.
-    next.current!.focus({ focusVisible: usingKeyboard })
-    show(at)
-  }, [])
-
-  useEffect(() => {
-    // On the document, since a click on a picture leaves the focus on nothing. The page's own arrow keys listen after it.
-    const onKey = (event: KeyboardEvent) => {
-      // A key that follows Escape at once belongs to the page again, before this has unmounted.
-      if (!dialog.current!.open || event.metaKey || event.ctrlKey || event.altKey) return
-      if (press(event.key)) event.preventDefault()
-    }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [])
@@ -83,7 +78,7 @@ export function Lightbox({
       }}
     >
       <style>{styles}</style>
-      <ul ref={strip} tabIndex={-1} style={{ '--wide': 1600 / shotHeight } as CSSProperties} onScroll={() => dialog.current!.open && onStep(frame())}>
+      <ul ref={strip} tabIndex={-1} style={{ '--wide': 1600 / shotHeight } as CSSProperties} onScroll={onScroll}>
         {shots.map((caption, index) => (
           <li key={caption}>
             <img src={art(game.id, String(index + 1))} width={1600} height={shotHeight} alt={caption} draggable={false} />
