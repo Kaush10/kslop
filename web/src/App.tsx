@@ -20,7 +20,8 @@ const TABS = [
 export function App() {
   const route = useRoute()
   const account = useAccount()
-  const standings = useMemo(() => allStandings(account), [account])
+  const [minute, setMinute] = useState(0)
+  const standings = useMemo(() => allStandings(account), [account, minute])
   const [chosen, setChosen] = useState('game' in route ? route.game : undefined)
   // Until the player chooses, the storefront is on the game to carry on with, which the account may know better.
   const spotlight = chosen ?? lastPlayed(standings, true) ?? lastPlayed(standings) ?? GAMES[0]!
@@ -52,6 +53,8 @@ export function App() {
 
   useEffect(() => {
     void refresh()
+    // Keep relative times current without polling the account.
+    const clock = setInterval(() => setMinute((minute) => minute + 1), 60_000)
     const controller = new AbortController()
     const options = { signal: controller.signal }
     addEventListener('focusin', cancel, options)
@@ -87,6 +90,7 @@ export function App() {
     return () => {
       cancel()
       discardKeys()
+      clearInterval(clock)
       clearTimeout(timer)
       controller.abort()
     }

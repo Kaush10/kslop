@@ -504,10 +504,16 @@ test('a new cloud copy clears the previous comparison before its values arrive',
   await expect(differs(page)).toContainText('x32')
 })
 
-test('out-of-range dates in browser storage do not hide the game or its saves', async ({ page }) => {
+test('out-of-range dates in storage or the session do not hide the game or its saves', async ({ page }) => {
   await signIn(page, newName())
   await putSave(page, 'nightline-90', night({ x: 1 }))
   const invalid = 8_640_000_000_000_001
+  await page.route(`${API}/auth/session?*`, async (route) => {
+    const response = await route.fetch()
+    const session = await response.json()
+    session.games[0].stats = { lastPlayedAt: invalid, sessions: 1, summary: null }
+    await route.fulfill({ response, json: session })
+  })
   await keep(page, {
     nightline90: night({ x: 2 }),
     'kslop.sync.nightline90': { schemaVersion: 1, userId: null, savedAt: invalid },
@@ -519,4 +525,9 @@ test('out-of-range dates in browser storage do not hide the game or its saves', 
   await expect(page.locator('.playbar time')).toHaveCount(0)
   await page.goto(`${STORE}saves/#nightline-90`)
   await expect(reading(page, 'Saved')).toContainText('This device: Not known')
+  const played = Date.UTC(2026, 11, 28, 9)
+  await keep(page, { 'kslop.launched.nightline-90': played })
+  await page.goto(STORE)
+  await expect(page.locator('.card').first()).toContainText('Copies differ')
+  await expect(page.locator('.readout time')).toHaveAttribute('datetime', new Date(played).toISOString())
 })

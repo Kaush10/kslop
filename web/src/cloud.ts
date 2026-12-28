@@ -28,7 +28,7 @@ export function signInResult(): string | null {
   return signInNotice
 }
 
-export const signInUrl = (kind: 'google' | 'mock') => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + location.pathname + location.hash)}`
+export const signInUrl = (kind: 'google' | 'mock', path: string) => `${API}/auth/${kind}/start?return_to=${encodeURIComponent(location.origin + path)}`
 
 async function endSession(path: string, method: string, userId: string) {
   await call(path, method, userId)

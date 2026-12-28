@@ -141,7 +141,7 @@ export function standing(game: Game, account: Account): Standing {
   const cloud = listed && !savedTime(listed.updatedAt) ? { ...listed, updatedAt: null } : listed ?? null
   const local = readCachedPlay(game.id)
   const launched = savedTime(Number(readRaw(launchKey(game.id))))
-  const lastPlayedAt = Math.max(record?.stats?.lastPlayedAt ?? 0, savedTime(local?.lastPlayedAt) ?? 0, launched ?? 0) || null
+  const lastPlayedAt = Math.max(savedTime(record?.stats?.lastPlayedAt) ?? 0, savedTime(local?.lastPlayedAt) ?? 0, launched ?? 0) || null
   const checked = device === record?.checked?.device ? record?.checked : undefined
   const synced = checked?.copies === 'synced'
   const copies = checked?.copies

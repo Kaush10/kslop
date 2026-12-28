@@ -76,6 +76,8 @@ async function show(to: Pick<URL, 'pathname' | 'hash'>, update?: () => void): Pr
       leaving = false
       scrollTo(0, 0)
     }
+    // A new fragment on the mounted Saves page needs to reveal its slot.
+    if (route.view === 'saves' && view === 'saves') leaving = false
     route = parse(location)
     flushSync(() => listeners.forEach((notify) => notify()))
     leaving = false
@@ -100,7 +102,35 @@ export function lastLink(): HTMLElement | undefined {
   return from && linksIn(from[0])[from[1]]
 }
 
+// WebKit limits history writes to 100 in 10 seconds. Allow a burst of 20, then one every 150 ms.
+const WRITE_INTERVAL = 150
+let nextWrite = 0
+let pendingSave: Game | undefined
+let saveTimer: number | undefined
+
+function writeSave() {
+  if (!pendingSave) return
+  clearTimeout(saveTimer)
+  if (location.hash !== `#${pendingSave.id}`) {
+    history.replaceState(history.state, '', paths.saveOf(pendingSave))
+    nextWrite = Math.max(nextWrite, performance.now()) + WRITE_INTERVAL
+  }
+  pendingSave = undefined
+}
+
+/** A slot supersedes a pending link. During Back the address already belongs to the destination. */
+export function selectSave(game: Game) {
+  if (leaving) return
+  moves++
+  pendingSave = game
+  const wait = nextWrite - performance.now() - 19 * WRITE_INTERVAL
+  if (wait <= 0) return writeSave()
+  clearTimeout(saveTimer)
+  saveTimer = window.setTimeout(writeSave, wait)
+}
+
 export function navigate(path: string, link?: HTMLElement): void {
+  writeSave()
   // On Saves, the way to the page itself is no reason to forget which save is open.
   if (path === location.pathname || path === location.pathname + location.hash) {
     if (!leaving) moves++
@@ -119,6 +149,7 @@ export function navigate(path: string, link?: HTMLElement): void {
 
 export function back(): void {
   if (leaving) return
+  writeSave()
   finishTurn?.()
   if (depth() > 0) {
     moves++
@@ -128,6 +159,7 @@ export function back(): void {
 }
 
 addEventListener('popstate', () => {
+  pendingSave = undefined
   leaving = true
   void show(location)
 })

@@ -13,6 +13,7 @@ const progress = (stars: number) => ({
 const { version, car, best, career } = progress(3)
 const DEVICE = { version, quality: 1, car, volume: 0.2, best: { ...best, replay: { path: [1, 2, 3] } }, career }
 
+const notice = (page: Page) => page.getByRole('status').filter({ hasText: /\S/ })
 const tab = (page: Page, name: RegExp) => page.getByRole('tab', { name })
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const slot = (page: Page, name: string) => page.locator('.slot').filter({ hasText: name })
@@ -89,7 +90,7 @@ test('an exported save comes back byte for byte on an empty device', async ({ pa
   expect(await stored(page, 'nightline90')).toBeNull()
 
   await button(page, 'Import save').dblclick()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toContainText('3 of 48 stars')
   expect(await page.evaluate(() => localStorage.getItem('nightline90'))).toBe(JSON.stringify(DEVICE))
 })
@@ -118,7 +119,7 @@ test('an import over a save asks first, keeps this device’s settings and leave
   await button(page, 'Import save').click()
   await confirm.getByRole('button', { name: 'Replace save' }).click()
   await expect(confirm).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   // The best run is the same one, so its ghost stays too.
   expect(await stored(page, 'nightline90')).toEqual({ ...progress(2), quality: 1, volume: 0.2, best: DEVICE.best })
   expect((await getSave(page, 'nightline-90'))!.payload).toEqual(progress(1))
@@ -129,14 +130,14 @@ test('a game asks about an imported save that differs from the cloud, and not on
   await putSave(page, 'cyberworlds', { zenith: { awakened: true } }, undefined, 1)
   await open(page, 'cyberworlds')
   await button(page, 'Restore from cloud').click()
-  await expect(page.getByRole('status')).toHaveText('Restored to this device.')
+  await expect(notice(page)).toHaveText('Restored to this device.')
   expect(await play(page, 'cyberworlds', 'cyberworlds.journey')).toBe('synced')
 
   const imported = { zenith: { awakened: false } }
   await choose(page, imported)
   await button(page, 'Import save').click()
   await button(page, 'Replace save').click()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   expect(await play(page, 'cyberworlds', 'cyberworlds.journey')).toBe('conflict')
   expect((await getSave(page, 'cyberworlds'))!.payload).toEqual({ zenith: { awakened: true } })
 
@@ -192,7 +193,7 @@ test('importing a save kept under several keys replaces all of them', async ({ p
   await expect(page.getByRole('region', { name: 'Save to import' })).toContainText('Line 7 of 10')
   await button(page, 'Import save').click()
   await button(page, 'Replace save').dblclick()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toContainText('Line 7 of 10')
   expect(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('fuhdev'))))).toEqual({
     'fuhdev.ride.v1': '{"route":2}',
@@ -210,7 +211,7 @@ test('a save on one side only takes one click to copy across, without its settin
   await expect(sync).toContainText('This save is only on this device.')
   await expect(sync.getByRole('button')).toHaveText(['Upload to cloud'])
   await button(page, 'Upload to cloud').click()
-  await expect(page.getByRole('status')).toHaveText('Uploaded to the cloud.')
+  await expect(notice(page)).toHaveText('Uploaded to the cloud.')
   await expect(slot(page, 'NIGHTLINE 90')).toContainText('Synced')
   await expect(sync).toBeHidden()
   expect((await getSave(page, 'nightline-90'))!.payload).toEqual(progress(3))
@@ -344,7 +345,7 @@ test('every save goes into one file, each marked with the copy it is', async ({ 
     // Nothing on this device says when.
     fuhdev: { source: 'device', savedAt: null, save: { 'fuhdev.ride.v1': { route: 4 } } },
   })
-  await expect(page.getByRole('status')).toHaveText('Exported NIGHTLINE 90 (cloud), Cyberworlds (cloud), Fuh You Dev Tycoon (device).')
+  await expect(notice(page)).toHaveText('Exported NIGHTLINE 90 (cloud), Cyberworlds (cloud), Fuh You Dev Tycoon (device).')
   await expectNoSidewaysScroll(page)
 })
 
@@ -362,7 +363,7 @@ test('overlapping presses of Export all saves download one bundle', async ({ pag
   await asked
   await exporter.press('Enter')
   release()
-  await expect(page.getByRole('status')).toHaveText('Exported Cyberworlds (cloud).')
+  await expect(notice(page)).toHaveText('Exported Cyberworlds (cloud).')
   await expect.poll(() => downloads).toBe(1)
 })
 
@@ -397,6 +398,26 @@ for (const action of ['Import JSON', 'Import bundle']) {
     await expect(button(page, single ? 'Import save' : 'Import 1 save')).toBeFocused()
   })
 }
+
+test('a pending upload cannot answer a request to delete the device copy', async ({ page }) => {
+  await signIn(page, newName())
+  await keep(page, 'nightline90', DEVICE)
+  await open(page, 'nightline-90')
+  const url = `${API}/api/saves/nightline-90`
+  const release = await hold(page, url)
+  const started = page.waitForRequest(url)
+  await button(page, 'Upload to cloud').click()
+  await started
+  await expect(button(page, 'Delete from this device')).toBeDisabled()
+  await expect(button(page, 'Import JSON')).toBeDisabled()
+  release()
+  await expect(notice(page)).toHaveText('Uploaded to the cloud.')
+  await expect(button(page, 'Import JSON')).toBeEnabled()
+  await tab(page, /^This device/).click()
+  await button(page, 'Delete from this device').click()
+  await button(page, 'Delete save').click()
+  await expect(tab(page, /^This device/)).toContainText('No save')
+})
 
 test('an account switch discards the previous player’s import confirmation', async ({ page }) => {
   await signIn(page, newName())
@@ -450,7 +471,7 @@ test('importing works from the keyboard, and Escape backs out one step at a time
   await page.keyboard.press('ArrowRight')
   await expect(button(page, 'Replace save')).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toBeFocused()
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
 })
@@ -491,7 +512,7 @@ test('a file with every save brings them all back on an empty device, and the Li
   expect(await everything(page)).not.toHaveProperty('nightline90')
 
   await button(page, 'Import 3 saves').dblclick()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Cyberworlds, Fuh You Dev Tycoon.')
+  await expect(notice(page)).toHaveText('Imported to this device: NIGHTLINE 90, Cyberworlds, Fuh You Dev Tycoon.')
   await expect(incoming(page)).toHaveCount(0)
   expect(await everything(page)).toMatchObject({
     nightline90: JSON.stringify(DEVICE),
@@ -544,7 +565,7 @@ test('only the chosen games are imported, and replacing a save asks first', asyn
   await pick(page, 'Cyberworlds').click()
   await button(page, 'Import 2 saves').click()
   await button(page, 'Replace save').dblclick()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
+  await expect(notice(page)).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
   // Settings belong to the device, and the best run is the same one, so its ghost stays too.
   expect(await stored(page, 'nightline90')).toEqual({ ...progress(2), quality: 1, volume: 0.2, best: DEVICE.best })
   expect(await stored(page, 'cyberworlds.journey')).toEqual({ zenith: { awakened: true } })
@@ -599,7 +620,7 @@ test('a file with every save, imported signed out, leaves a save with the player
   await chooseBundle(page, bundleOf({ cyberworlds: { source: 'device', save: JOURNEY } }))
   await button(page, 'Import 1 save').click()
   await button(page, 'Replace save').click()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds.')
 
   await signIn(page, newName())
   expect(await play(page, 'cyberworlds', 'cyberworlds.journey')).toBe('conflict')
@@ -648,7 +669,7 @@ test('one bad save in a file is shown with the reason, and the others can still 
   await pick(page, 'Wirt Dash').click({ force: true })
   await expect(pick(page, 'Wirt Dash')).not.toBeChecked()
   await button(page, 'Import 1 save').click()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds.')
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds.')
   expect(await stored(page, 'night-shift.set.3')).toBeNull()
 })
 
@@ -670,7 +691,7 @@ test('when any chosen save changes in another tab, none of the file is imported'
   await expect(pick(page, 'Cyberworlds')).toContainText('Replaces 1 of 7 worlds')
   await button(page, 'Import 2 saves').click()
   await button(page, 'Replace saves').click()
-  await expect(page.getByRole('status')).toContainText('Imported to this device')
+  await expect(notice(page)).toContainText('Imported to this device')
   expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
 })
 
@@ -727,7 +748,7 @@ test('a file with every save, opened under one game, gives that game its own sav
   await expect(preview).toContainText('2 of 7 worlds')
   await expect(preview).toContainText('Only the Cyberworlds save is taken from this file.')
   await button(page, 'Import save').click()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   expect(await stored(page, 'cyberworlds.journey')).toEqual(JOURNEY)
   expect(await stored(page, 'fuhdev.ride.v1')).toBeNull()
 
@@ -779,7 +800,7 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await page.keyboard.press('ArrowRight')
   await expect(button(page, 'Replace save')).toBeFocused()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90.')
+  await expect(notice(page)).toHaveText('Imported to this device: NIGHTLINE 90.')
   await expect(button(page, 'Import bundle')).toBeFocused()
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
 })
@@ -796,7 +817,7 @@ test('a replacement cannot be cancelled after the write while the account refres
   await page.keyboard.press('Escape')
   await expect(button(page, 'Keep it')).toBeDisabled()
   release()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device.')
+  await expect(notice(page)).toHaveText('Imported to this device.')
   await expect(tab(page, /This device/)).toBeFocused()
 })
 
@@ -820,12 +841,12 @@ test('a click or a tap that ends a review goes back to Import bundle, without a 
   // Nothing is in the way the first time. The second asks first.
   await review()
   await press('Import 2 saves')
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
   await back()
   await review()
   await press('Import 2 saves')
   await press('Replace saves')
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
+  await expect(notice(page)).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
   await back()
   // A file that cannot be read closes the one before it.
   await review()
@@ -919,7 +940,7 @@ test('the Library follows an import, a restore and a delete, whatever the last s
   await chooseBundle(page, bundleOf({ 'nightline-90': { source: 'device', save: progress(2) } }))
   await button(page, 'Import 1 save').click()
   await button(page, 'Replace save').click()
-  await expect(page.getByRole('status')).toContainText('Imported')
+  await expect(notice(page)).toContainText('Imported')
   await shows('2 of 48 stars')
 
   await open(page, 'nightline-90')
@@ -1078,7 +1099,7 @@ test('selective multi-game bundle import rolls back multi-key saves atomically o
     for (const key of Object.keys(localStorage)) if (key.startsWith('filler')) localStorage.removeItem(key)
   })
   await button(page, 'Replace save').click()
-  await expect(page.getByRole('status')).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
+  await expect(notice(page)).toHaveText('Imported to this device: NIGHTLINE 90, Fuh You Dev Tycoon.')
   expect(await stored(page, 'fuhdev.ride.v1')).toEqual({ route: 3 })
   expect(await stored(page, 'fuhdev.ride.v1.2')).toBeNull()
   expect(await stored(page, 'cyberworlds.journey')).toEqual({ zenith: { awakened: true } })

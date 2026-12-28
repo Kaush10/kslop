@@ -1,4 +1,5 @@
 import type { RefObject } from 'react'
+import { focusOn, usingKeyboard } from './focus'
 import styles from './shortcuts.css?inline'
 
 const SHORTCUTS: [does: string, keyboard: string[], gamepad: string[]][] = [
@@ -26,6 +27,10 @@ export function Shortcuts({ dialog }: { dialog: RefObject<HTMLDialogElement | nu
       ref={dialog}
       className="confirm shortcuts"
       aria-labelledby="shortcuts-title"
+      onClose={({ currentTarget }) => {
+        // The opener can disappear during an account switch.
+        if (!currentTarget.open && usingKeyboard && currentTarget.contains(document.activeElement)) focusOn(document.querySelector('[data-first]'))
+      }}
       onKeyDown={({ key, isTrusted, currentTarget }) => {
         // A controller's keys don't get the browser's default scrolling.
         if (!isTrusted && /^(Arrow|Page)(Up|Down)$/.test(key)) {
