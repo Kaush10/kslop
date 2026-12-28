@@ -334,3 +334,10 @@
     display: none;
   }
 }
+
+/* The words say which way each goes, and need the room to stay on one line whatever the save does. */
+@media (max-width: 359px) {
+  .siblings .icon {
+    display: none;
+  }
+}

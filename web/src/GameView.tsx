@@ -2,15 +2,16 @@ import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import { type Game, GAMES, art } from './catalog'
 import { type Control, DETAILS, DEVICES, type Device } from './details'
 import { ActionIcon, useExport } from './export'
-import { gamepads, usingKeyboard } from './focus'
+import { focusOn, gamepads, shortcut, usingKeyboard } from './focus'
 import type { Lightbox } from './Lightbox'
 import styles from './game.css?inline'
 import { media, paths } from './router'
-import { exact, type Standing } from './standing'
+import { exact, type Standings } from './standing'
 import { Hero, Light, Link, Logo, Play, Progress, theme, When } from './ui'
-import { useStrip } from './useStrip'
+import { frameNamed, useStrip } from './useStrip'
 
-export function GameView({ game, standing }: { game: Game; standing: Standing }) {
+export function GameView({ game, standings }: { game: Game; standings: Standings }) {
+  const standing = standings[game.id]
   const { lastPlayedAt, sessions, progress, cloud, device, light, status, sync } = standing
   const played = [sessions.cloud && `${sessions.cloud} in the cloud`, sessions.device && `${sessions.device} on this device`].filter(Boolean)
   // The longer wording says it all, unless the two copies have moved apart.
@@ -92,23 +93,29 @@ export function GameView({ game, standing }: { game: Game; standing: Standing })
         </section>
         {controls.length > 0 && <Controls controls={controls} />}
       </div>
-      <Siblings game={game} />
+      <Siblings game={game} standings={standings} />
     </main>
   )
 }
 
 /** The games either side of this one, going round at both ends as the Library does. */
-function Siblings({ game }: { game: Game }) {
+function Siblings({ game, standings }: { game: Game; standings: Standings }) {
   const at = GAMES.indexOf(game)
-  const link = (rel: 'prev' | 'next', other: Game) => (
-    <Link rel={rel} to={paths.game(other)} style={theme(other)}>
-      <ActionIcon name={rel === 'prev' ? 'previous' : 'next'} />
-      <span>
-        <small>{rel === 'prev' ? 'Previous game' : 'Next game'}</small>
-        {other.name}
-      </span>
-    </Link>
-  )
+  const link = (rel: 'prev' | 'next', other: Game) => {
+    const { light, sync } = standings[other.id]
+    return (
+      <Link rel={rel} to={paths.game(other)} style={theme(other)}>
+        <ActionIcon name={rel === 'prev' ? 'previous' : 'next'} />
+        <span>
+          <small>{rel === 'prev' ? 'Previous game' : 'Next game'}</small>
+          {other.name}
+          <small>
+            <Light standing={{ light, status: sync }} />
+          </small>
+        </span>
+      </Link>
+    )
+  }
   return (
     <nav className="siblings" data-group aria-label="More games">
       {link('prev', GAMES.at(at - 1)!)}
@@ -175,7 +182,19 @@ function Showcase({ game }: { game: Game }) {
   }
 
   return (
-    <section className="showcase" aria-label="Screenshots" style={{ '--wide': 1600 / shotHeight } as CSSProperties}>
+    <section
+      className="showcase"
+      aria-label="Screenshots"
+      style={{ '--wide': 1600 / shotHeight } as CSSProperties}
+      onKeyDown={(event) => {
+        const to = frameNamed(event.key, shots.length)
+        if (to === undefined || !shortcut(event.nativeEvent)) return
+        event.preventDefault()
+        jump(to)
+        // On a thumbnail, the ring goes with the picture. The picture itself keeps it.
+        focusOn(document.activeElement?.closest('.thumbs')?.querySelectorAll('button')[to])
+      }}
+    >
       <div className="reel" ref={reel} tabIndex={-1} onScroll={Large ? undefined : onScroll}>
         <button
           className="enlarge"

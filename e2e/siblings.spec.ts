@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, expectNoSidewaysScroll, STORE, test } from './player'
+import { agree, allowConsole, API, expect, expectNoSidewaysScroll, hold, keep, newName, signIn, STORE, test } from './player'
 
 const beside = (page: Page, way: 'Previous' | 'Next') => page.getByRole('navigation', { name: 'More games' }).getByRole('link', { name: `${way} game` })
 const play = (page: Page) => page.locator('.playbar .play')
@@ -10,7 +10,7 @@ test('the foot of each game leads to the next, all the way round', async ({ page
   await openGame(page, 'nightline-90')
   for (const [id, name] of [['cyberworlds', 'Cyberworlds'], ['fuhdev', 'Fuh You Dev Tycoon'], ['wirt-dash', 'Wirt Dash'], ['nightline-90', 'NIGHTLINE 90']] as const) {
     const next = beside(page, 'Next')
-    await expect(next).toHaveAccessibleName(`Next game ${name}`)
+    await expect(next).toHaveAccessibleName(`Next game ${name} No save yet`)
     await (isMobile ? next.tap() : next.click())
     await onGame(page, id)
     await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
@@ -18,6 +18,35 @@ test('the foot of each game leads to the next, all the way round', async ({ page
   }
   await beside(page, 'Previous').click()
   await onGame(page, 'wirt-dash')
+})
+
+test('the foot of a game says how the saves either side stand, and keeps its height when the account arrives', async ({ page, isMobile }, info) => {
+  allowConsole(page, /Failed to load resource|access control checks|ERR_FAILED/)
+  await signIn(page, newName())
+  await agree(page, 'nightline-90', 'nightline90', { version: 1, career: { stars: { 'hub-0': 1 } } })
+  await keep(page, { 'fuhdev.ride.v1': { route: 2 } })
+  for (const width of isMobile ? [undefined] : [1440, 320]) {
+    if (width) await page.setViewportSize({ width, height: 900 })
+    const answer = await hold(page, `${API}/auth/session?*`)
+    await page.goto(`${STORE}games/cyberworlds/`)
+    const lights = page.locator('.siblings .light')
+    await expect(lights).toHaveText(['Checking', 'Checking'])
+    const before = await page.locator('.siblings').boundingBox()
+    answer()
+    await expect(lights).toHaveText(['Synced', 'Local only'])
+    expect(await lights.evaluateAll((all) => all.map((light) => (light as HTMLElement).dataset.light))).toEqual(['on', 'warn'])
+    expect(await page.locator('.siblings').boundingBox()).toEqual(before)
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.locator('.siblings').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `test-results/screens/siblings-${width ?? 'own'}-${info.project.name}.png`, scale: 'device' })
+
+    // With no answer, both say the longest thing they can.
+    await page.route(`${API}/**`, (route) => route.abort())
+    await page.reload()
+    await expect(lights).toHaveText(['On this device', 'On this device'])
+    expect((await page.locator('.siblings').boundingBox())!.height).toBe(before!.height)
+    await page.unrouteAll({ behavior: 'wait' })
+  }
 })
 
 test('a touch screen starts on the touch controls', async ({ page, isMobile }) => {

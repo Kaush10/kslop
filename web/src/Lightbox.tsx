@@ -3,18 +3,15 @@ import type { Game } from './catalog'
 import { ActionIcon } from './export'
 import { focusOn, shortcut, usingKeyboard } from './focus'
 import styles from './lightbox.css?inline'
-import { useStrip } from './useStrip'
+import { frameNamed, useStrip } from './useStrip'
 
 /** A controller's shoulder buttons arrive as Page Up and Page Down. */
 const STEPS: Record<string, number> = { ArrowLeft: -1, PageUp: -1, ArrowRight: 1, PageDown: 1 }
 
 /** The frame a key leads to, or undefined when the key is for something else. Steps go round at both ends. */
 export function frameAfter(key: string, at: number, count: number): number | undefined {
-  if (key === 'Home') return 0
-  if (key === 'End') return count - 1
-  if (/^[1-9]$/.test(key) && Number(key) <= count) return Number(key) - 1
   const by = STEPS[key]
-  return by && (at + by + count) % count
+  return by ? (at + by + count) % count : frameNamed(key, count)
 }
 
 /** Native scrolling handles swipes. The reel underneath follows each change of frame. */

@@ -9,6 +9,8 @@ const reading = (page: Page, name: string) => sync(page).locator('.compare > div
 const differs = (page: Page) => page.getByRole('region', { name: 'What differs' })
 const kinds = (page: Page) => differs(page).getByRole('group', { name: 'Show' }).getByRole('button')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+/** What the two copies say at the top of being the later one. */
+const newer = (page: Page) => page.getByRole('tab').locator('b')
 
 async function openSaves(page: Page, hash: string) {
   await page.goto(`${STORE}saves/${hash}`)
@@ -45,6 +47,10 @@ test('a save played on here shows how far ahead it is, then each value that chan
   await expect(reading(page, 'Progress')).toContainText('Cloud: 1 of 48 stars')
   await expect(reading(page, 'Progress')).toContainText('This device: 13 of 48 stars')
   await expect(reading(page, 'Saved')).toContainText('This device is 2 hours newer')
+  await expect(page.getByRole('tab', { name: /^This device 2 hours newer/ })).toBeVisible()
+  await expect(newer(page)).toHaveCount(1)
+  // A phone has no room for it beside the name. The memory cards stay level all the same.
+  expect(new Set(await page.locator('.sides .meter').evaluateAll((meters) => meters.map((meter) => meter.getBoundingClientRect().y))).size).toBe(1)
   await expect(reading(page, 'Synced size')).toContainText('This device is 11 bytes larger')
   expect(requests.filter((path) => path.includes('/Diff-'))).toEqual([])
 
@@ -84,6 +90,8 @@ test('a save played on elsewhere says the cloud leads, and restoring it still as
   await expect(sync(page)).toContainText('The cloud has changed since the last sync.')
   await expect(reading(page, 'Progress')).toContainText('Cloud is 14% further')
   await expect(reading(page, 'Saved')).toContainText('Cloud is 3 days newer')
+  await expect(page.getByRole('tab', { name: /^Cloud 3 days newer/ })).toBeVisible()
+  await expect(newer(page)).toHaveCount(1)
   await expect(reading(page, 'Synced size')).toContainText('Cloud is 26 bytes larger')
   await button(page, 'See changes').click()
   await expect(differs(page)).toContainText('1 only in the cloud')
@@ -93,6 +101,53 @@ test('a save played on elsewhere says the cloud leads, and restoring it still as
   await button(page, 'Replace save').click()
   await expect(page.getByText('Restored to this device.')).toBeVisible()
   await expect(sync(page)).toHaveCount(0)
+  await expect(newer(page)).toHaveCount(0)
+})
+
+test('C opens and closes the comparison from anywhere on the page, and only where there is one', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'needs a keyboard')
+  await signIn(page, newName())
+  await agree(page, 'cyberworlds', 'cyberworlds.journey', { zenith: { awakened: true } })
+  await agree(page, 'nightline-90', 'nightline90', night({ 'hub-0': 1 }))
+  await keep(page, { nightline90: night({ 'hub-0': 3, 'hub-1': 10 }) })
+  await openSaves(page, '#nightline-90')
+
+  // From the top of the page, all of it comes into view with the focus on its key.
+  await page.evaluate(() => scrollTo(0, 0))
+  await page.keyboard.press('c')
+  await expect(button(page, 'Hide changes')).toBeFocused()
+  await expect(kinds(page)).toHaveText(['All 2', 'Changed 1', 'Device only 1'])
+  await expect(sync(page)).toBeInViewport({ ratio: 1 })
+
+  // From inside the table, the focus is not lost with it.
+  await differs(page).focus()
+  await page.keyboard.press('Shift+C')
+  await expect(differs(page)).toHaveCount(0)
+  await expect(button(page, 'See changes')).toBeFocused()
+
+  // Copying some text, or a key held down, is not asking for it. Nor is C over a question.
+  await page.keyboard.press('Control+c')
+  await page.keyboard.press('Meta+c')
+  await expect(differs(page)).toHaveCount(0)
+  await page.keyboard.down('c')
+  await page.keyboard.down('c')
+  await page.keyboard.up('c')
+  await expect(differs(page)).toBeVisible()
+  await button(page, 'Upload to cloud').click()
+  await expect(button(page, 'Keep cloud save')).toBeFocused()
+  await page.keyboard.press('c')
+  await expect(button(page, 'Keep cloud save')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(differs(page)).toBeVisible()
+
+  // Copies that agree have nothing to compare.
+  const synced = page.locator('.slot').filter({ hasText: 'Cyberworlds' })
+  await synced.click()
+  await expect(synced).toContainText('Synced')
+  await synced.focus()
+  await page.keyboard.press('c')
+  await expect(synced).toBeFocused()
+  await expect(differs(page)).toHaveCount(0)
 })
 
 test('copies that both moved on are compared, and the comparison never lets a stale choice through', async ({ page }, info) => {
@@ -106,6 +161,7 @@ test('copies that both moved on are compared, and the comparison never lets a st
   await expect(reading(page, 'Progress')).toContainText('The same')
   // This save was made by a game that keeps no time.
   await expect(reading(page, 'Saved')).toContainText('This device: Not known')
+  await expect(newer(page)).toHaveCount(0)
   await button(page, 'See changes').click()
   await expect(kinds(page)).toHaveText(['All 2', 'Cloud only 1', 'Device only 1'])
   await expect(differs(page)).toContainText('best{"score":1200}Not there')

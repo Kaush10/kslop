@@ -1,5 +1,12 @@
 import { type RefObject, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
+/** The frame a key names outright, or undefined when the key is for something else. */
+export function frameNamed(key: string, count: number): number | undefined {
+  if (key === 'Home') return 0
+  if (key === 'End') return count - 1
+  if (/^[1-9]$/.test(key) && Number(key) <= count) return Number(key) - 1
+}
+
 /** One picture per scrollport, both on the page and full screen. */
 export function useStrip(strip: RefObject<HTMLElement | null>, at: number, onStep: (index: number) => void) {
   const width = useRef(0)

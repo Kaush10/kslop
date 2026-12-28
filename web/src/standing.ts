@@ -124,7 +124,7 @@ export interface Standing {
   /** The light, and the words beside it. */
   light: 'on' | 'warn' | 'off'
   status: string
-  /** Where the save is in two words, for the activity strip. */
+  /** Where the save is, in two words. */
   sync: string
   /** The copy those two words speak of, which is `device` itself when it is the one here. */
   latest: Pick<DeviceSave, 'bytes' | 'savedAt' | 'schemaVersion'> | null

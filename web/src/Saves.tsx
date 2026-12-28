@@ -1,6 +1,6 @@
 import { MAX_SAVE_BYTES, type User } from 'kslop/contract'
 import { noteKey, writeDevice } from 'kslop/storage'
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type Account, refresh } from './account'
 import { Activity } from './Activity'
@@ -95,6 +95,8 @@ export function Saves({ first, account, standings }: { first: Game | undefined; 
 interface Notice {
   text: string
   failed?: boolean
+  /** It is about a file whose review has just closed. */
+  reviewed?: boolean
 }
 
 const Note = ({ notice }: { notice: Notice | undefined }) =>
@@ -315,8 +317,13 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
 
   useEffect(() => {
     // A delete that worked leaves no notice, but may have disabled its own key.
-    if ((notice || asked.current) && !question && usingKeyboard && document.activeElement === document.body) focusOn(rest?.() ?? importKey.current)
+    if (!(notice || asked.current) || question || document.activeElement !== document.body) return
+    if (usingKeyboard) focusOn(rest?.() ?? importKey.current)
+    else if (notice?.reviewed) returnToFileKey()
   }, [notice, question])
+
+  // Safari would otherwise ring it after a tap.
+  const returnToFileKey = () => importKey.current?.focus({ focusVisible: usingKeyboard })
 
   /** Asks first when something would be lost. */
   function start(next: Question, ask: boolean) {
@@ -343,15 +350,14 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
     setNotice(undefined)
     const result = await read(chosen).catch(() => 'Could not open the file. Check your connection, refresh the page and try again.')
     if (selected !== selection.current) return
-    if (typeof result === 'string') setNotice({ text: result, failed: true })
+    if (typeof result === 'string') setNotice({ text: result, failed: true, reviewed: !!incoming })
     else setIncoming(result)
   }
 
   function cancel() {
     setIncoming(undefined)
     setNotice(undefined)
-    // Safari would otherwise ring it after a tap.
-    importKey.current?.focus({ focusVisible: usingKeyboard })
+    returnToFileKey()
   }
 
   async function finish(replacement: Promise<boolean>, text: string, done?: () => void) {
@@ -361,7 +367,7 @@ function useActions<T extends object>(read: (file: File) => Promise<T | string>,
     if (!replaced) return setNotice(MOVED)
     done?.()
     setIncoming(undefined)
-    setNotice({ text })
+    setNotice({ text, reviewed: !!incoming })
   }
 
   const fileKey = (label: string, action: string) => (
@@ -406,6 +412,19 @@ function Comparison({ game, standing: { cloud, device }, children }: { game: Gam
   const here = bytesOf(text)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ReactNode>()
+  const toggle = useRef<HTMLButtonElement>(null)
+  const onKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
+    if (event.key.toLowerCase() !== 'c' || event.repeat || !shortcut(event) || document.querySelector('dialog[open]')) return
+    event.preventDefault()
+    // Before the table goes, or the focus in it would go too.
+    focusOn(toggle.current, { preventScroll: true })
+    flushSync(() => setOpen(!open))
+    toggle.current!.closest('.strip')!.scrollIntoView({ block: 'nearest' })
+  })
+  useEffect(() => {
+    addEventListener('keydown', onKey)
+    return () => removeEventListener('keydown', onKey)
+  }, [])
 
   useLayoutEffect(() => {
     setView(undefined)
@@ -451,7 +470,7 @@ function Comparison({ game, standing: { cloud, device }, children }: { game: Gam
         ))}
       </dl>
       <div className="keys" ref={returnToCopy}>
-        <button className="key" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button className="key" type="button" ref={toggle} aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Hide changes' : 'See changes'}
         </button>
         {children}
@@ -494,6 +513,8 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
     } as const
   }
 
+  /** How much later the copy here was saved than the one in the cloud, once the two are known to differ. */
+  const later = copies && copies !== 'synced' && device!.savedAt ? device!.savedAt - cloud!.updatedAt : 0
   const save = side === 'cloud' ? cloud : device
   const { exportSave } = useExport(game, standing, side)
   const elsewhere = user && device?.owner && device.owner !== user.id
@@ -615,7 +636,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
     <div className="inspector" data-group>
       <div className="sides" role="tablist" aria-label={`Copies of the ${game.name} save`} ref={tabs}>
         <button {...tab('cloud')}>
-          <span>Cloud</span>
+          <span>Cloud {later < 0 && <b>{longer(-later)}</b>}</span>
           <strong>
             {cloud ? (
               <>
@@ -629,7 +650,7 @@ function Inspector({ game, account, standings }: { game: Game; account: Account;
           <small>{cloud ? `${size(cloud.bytes)} of ${size(MAX_SAVE_BYTES)}, version ${cloud.schemaVersion}` : 'Empty'}</small>
         </button>
         <button {...tab('device')}>
-          <span>This device</span>
+          <span>This device {later > 0 && <b>{longer(later)}</b>}</span>
           <strong>{device ? (device.progress?.label ?? 'Just started') : 'No save'}</strong>
           <Meter bytes={device?.bytes ?? 0} />
           <small>{device ? `${size(device.bytes)}, version ${device.schemaVersion}` : 'Empty'}</small>

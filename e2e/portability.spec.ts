@@ -782,6 +782,39 @@ test('choosing from a file works from the keyboard, and Escape backs out one ste
   await expect(page).toHaveURL(`${STORE}saves/#nightline-90`)
 })
 
+test('a click or a tap that ends a review goes back to Import bundle, without a ring', async ({ page }) => {
+  await page.goto(STORE)
+  await open(page, 'nightline-90')
+  offerFile(page, bundleOf({ cyberworlds: { source: 'cloud', save: JOURNEY }, fuhdev: { source: 'device', save: RIDE } }))
+  const review = async () => {
+    await button(page, 'Import bundle').click()
+    await expect(button(page, 'Import 2 saves')).toBeFocused()
+  }
+  const back = async () => {
+    await expect(incoming(page)).toHaveCount(0)
+    await expect(button(page, 'Import bundle')).toBeFocused()
+    await expect(button(page, 'Import bundle')).toHaveCSS('outline-style', 'none')
+  }
+  await review()
+  await button(page, 'Cancel').click()
+  await back()
+  // Nothing is in the way the first time. The second asks first.
+  await review()
+  await button(page, 'Import 2 saves').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
+  await back()
+  await review()
+  await button(page, 'Import 2 saves').click()
+  await button(page, 'Replace saves').click()
+  await expect(page.getByRole('status')).toHaveText('Imported to this device: Cyberworlds, Fuh You Dev Tycoon.')
+  await back()
+  // A file that cannot be read closes the one before it.
+  await review()
+  await chooseBundle(page, '{')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await back()
+})
+
 test('Escape closes the file being reviewed from anywhere on the page, one at a time, before it leaves', async ({ page, isMobile }) => {
   test.skip(isMobile, 'needs a keyboard')
   await page.goto(STORE)
